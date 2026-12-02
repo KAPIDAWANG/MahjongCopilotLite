@@ -1,0 +1,16 @@
+{
+  "version": 4,
+  "conv_channels": 192,
+  "num_blocks": 40,
+  "obs_shape": [
+    1012,
+    34
+  ],
+  "action_space": 46,
+  "inputs": [
+    "obs",
+    "mask"
+  ],
+  "output": "q_out",
+  "engine_type": "mortal-onnx"
+}

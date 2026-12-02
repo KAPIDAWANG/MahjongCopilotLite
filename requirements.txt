@@ -1,0 +1,28 @@
+# MahjongCopilotLite —— 轻量运行时依赖（ONNX 推理，无需 torch）
+#
+# 安装：
+#   python -m venv .venv
+#   .venv\Scripts\python.exe -m pip install -r requirements.txt
+#
+# 说明：
+# - 本文件不含 torch/sympy/networkx（节省 1.2GB）
+# - 导出 ONNX 模型时才需要额外装 torch + onnx（见 requirements-dev.txt）
+# - 4麻 与 3麻 都走 ONNX；3麻仍需 libriichi3p/*.pyd（仓库内已含）
+
+mitmproxy==10.2.4
+playwright==1.42.0
+protobuf>=4.25,<5
+requests
+numpy
+pillow
+--find-links https://github.com/shinkuan/Akagi/releases/expanded_assets/v0.1.1-libriichi
+riichi>=0.1.1
+tkhtmlview
+
+# ONNX 推理（CPU）
+onnxruntime>=1.17
+
+# 注意：tkinter 随 Python 自带，无需 pip 安装
+# Chromium 可选装（若用系统 Edge/Chrome 可跳过）：
+#   set PLAYWRIGHT_BROWSERS_PATH=0
+#   .venv\Scripts\python.exe -m playwright install chromium

@@ -1,0 +1,17 @@
+{
+  "mode": "3p",
+  "version": 5,
+  "conv_channels": 96,
+  "num_blocks": 20,
+  "obs_shape": [
+    780,
+    34
+  ],
+  "action_space": 44,
+  "inputs": [
+    "obs",
+    "mask"
+  ],
+  "output": "q_out",
+  "engine_type": "mortal-onnx"
+}

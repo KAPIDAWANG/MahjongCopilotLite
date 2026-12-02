@@ -1,0 +1,571 @@
+"""
+Main GUI implementation for Mahjong Copilot
+The GUI is a desktop app based on tkinter library
+GUI functions: controlling browser settings, displaying AI guidance info, game status
+"""
+
+import os
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+from bot_manager import BotManager, mjai_reaction_2_guide
+from common.utils import Folder, GameMode, GAME_MODES, GameClientType
+from common.utils import UiState, sub_file, error_to_str
+from common.log_helper import LOGGER, LogHelper
+from common.settings import Settings
+from common.mj_helper import GameInfo, MJAI_TILE_2_UNICODE
+from updater import Updater, UpdateStatus
+from .utils import GUI_STYLE
+from . import theme as THEME
+from .settings_window import SettingsWindow
+from .help_window import HelpWindow
+from .replay_window import ReplayWindow
+from .widgets import *  # pylint: disable=wildcard-import, unused-wildcard-import
+
+
+class MainGUI(tk.Tk):
+    """ Main GUI Window"""
+    def __init__(self, setting:Settings, bot_manager:BotManager):
+        super().__init__()
+        self.bot_manager = bot_manager
+        self.st = setting
+        self.updater = Updater(self.st.update_url)
+        self.after_idle(self.updater.load_help)
+        self.after_idle(self.updater.check_update)        # check update when idle
+        
+        icon = tk.PhotoImage(file=sub_file(Folder.RES,'icon.png'))
+        self.iconphoto(True, icon)
+        self.protocol("WM_DELETE_WINDOW", self._on_exit)        # confirmation before close window  
+        size = (620,540)      
+        self.geometry(f"{size[0]}x{size[1]}")
+        self.minsize(480, 360)      # allow shrinking on small screens / browser zoom
+
+        # Styling
+        scaling_factor = self.winfo_fpixels('1i') / 96
+        GUI_STYLE.set_dpi_scaling(scaling_factor)
+        style = ttk.Style(self)
+        GUI_STYLE.set_style_normal(style)
+        THEME.style_toplevel(self)
+        # icon resources:
+        self.icon_green = sub_file(Folder.RES,'green.png')
+        self.icon_red = sub_file(Folder.RES,'red.png')
+        self.icon_yellow = sub_file(Folder.RES,'yellow.png')
+        self.icon_gray =sub_file(Folder.RES,'gray.png')
+        self.icon_ready = sub_file(Folder.RES,'ready.png')
+
+        # create window widgets
+        self._create_widgets()
+        self._bind_hotkeys()
+
+        self.bot_manager.start()        # start the main program
+        self.gui_update_delay = 50      # in ms
+        self._update_gui_info()         # start updating gui info
+        
+
+    def _create_widgets(self):
+        """ Create all widgets in the main window"""
+        # Main window properties
+        self.title(self.st.lan().APP_TITLE)        
+        
+        # container for grid control
+        self.grid_frame = tk.Frame(self, bg=THEME.BG_DEEP)
+        self.grid_frame.pack(fill=tk.BOTH, expand=True)
+        self.grid_frame.grid_columnconfigure(0, weight=1)
+        grid_args = {'column':0, 'sticky': tk.EW, 'padx': 5, 'pady': 2}
+        
+        # === toolbar frame (row 0) ===
+        cur_row = 0
+        tb_ht = 70
+        pack_args = {'side':tk.LEFT, 'padx':4, 'pady':4}
+        self.toolbar = ToolBar(self.grid_frame, tb_ht)
+        self.toolbar.grid(row=cur_row, **grid_args)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=0)
+        
+        # start game button
+        self.toolbar.add_sep()
+        self.btn_start_browser = self.toolbar.add_button(
+            self.st.lan().START_BROWSER, 'majsoul.png', self._on_btn_start_browser_clicked)               
+        # buttons on toolbar
+        self.toolbar.add_sep()
+        self.toolbar.add_button(self.st.lan().SETTINGS, 'settings.png', self._on_btn_settings_clicked)
+        # 模式切换：MITM(Copilot) / Vision(纯视觉)，点击即切换
+        self.btn_mode = self.toolbar.add_button('模式切换', 'play.png', self._on_btn_mode_clicked)
+        self.toolbar.add_button('复盘统计', 'log.png', self._on_btn_replay_clicked)
+        self.toolbar.add_button(self.st.lan().OPEN_LOG_FILE, 'log.png', self._on_btn_log_clicked)
+        self.btn_help = self.toolbar.add_button(self.st.lan().HELP, 'help.png', self._on_btn_help_clicked)
+        self.toolbar.add_sep()
+        self.toolbar.add_button(self.st.lan().EXIT, 'exit.png', self._on_exit)
+        
+        # === 2nd toolbar ===
+        cur_row += 1
+        self.tb2 = ToolBar(self.grid_frame, tb_ht)
+        self.tb2.grid(row=cur_row, **grid_args)
+        sw_ft_sz = 10
+        self.tb2.add_sep()
+        # Switches
+        self.switch_overlay = ToggleSwitch(
+            self.tb2, self.st.lan().WEB_OVERLAY, tb_ht, font_size=sw_ft_sz, command=self._on_switch_hud_clicked)
+        self.switch_overlay.pack(**pack_args)
+        self.tb2.add_sep()
+        self.switch_autoplay = ToggleSwitch(
+            self.tb2, self.st.lan().AUTOPLAY, tb_ht, font_size=sw_ft_sz, command=self._on_switch_autoplay_clicked)
+        self.switch_autoplay.pack(**pack_args)
+        # auto join
+        self.tb2.add_sep()
+        self.switch_autojoin = ToggleSwitch(
+            self.tb2, self.st.lan().AUTO_JOIN_GAME, tb_ht, font_size=sw_ft_sz, command=self._on_switch_autojoin_clicked)
+        self.switch_autojoin.pack(**pack_args)
+        # combo boxrd for auto join level and mode
+        _frame = tk.Frame(self.tb2, bg=THEME.BG_DEEP)
+        _frame.pack(**pack_args)
+        self.auto_join_level_var = tk.StringVar(value=self.st.lan().GAME_LEVELS[self.st.auto_join_level])
+        options = self.st.lan().GAME_LEVELS
+        combo_autojoin_level = ttk.Combobox(_frame, textvariable=self.auto_join_level_var, values=options, state="readonly", width=8)
+        combo_autojoin_level.grid(row=0, column=0, padx=3, pady=3)   
+        combo_autojoin_level.bind("<<ComboboxSelected>>", self._on_autojoin_level_selected)        
+        mode_idx = GAME_MODES.index(self.st.auto_join_mode)
+        self.auto_join_mode_var = tk.StringVar(value=self.st.lan().GAME_MODES[mode_idx])
+        options = self.st.lan().GAME_MODES
+        combo_autojoin_mode = ttk.Combobox(_frame, textvariable=self.auto_join_mode_var, values=options, state="readonly", width=8)
+        combo_autojoin_mode.grid(row=1, column=0, padx=3, pady=3)
+        combo_autojoin_mode.bind("<<ComboboxSelected>>", self._on_autojoin_mode_selected)
+        # timer
+        self.timer = Timer(self.tb2, tb_ht, sw_ft_sz, self.st.lan().AUTO_JOIN_TIMER)
+        self.timer.set_callback(self.bot_manager.disable_autojoin)        # stop autojoin when time is up
+        self.timer.pack(**pack_args)
+        self.tb2.add_sep()        
+               
+        # === AI guidance ===
+        cur_row += 1
+        _label = ttk.Label(self.grid_frame, text=self.st.lan().AI_OUTPUT)
+        _label.grid(row=cur_row, **grid_args)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=0)
+        
+        cur_row += 1
+        # Keep ai_guide_var for backwards compatibility, but render in a read-only
+        # Text widget so long guidance wraps and can be scrolled instead of being
+        # clipped by a fixed-height Label.
+        self.ai_guide_var = tk.StringVar()
+        self.ai_guide_var.trace_add('write', lambda *_: self._sync_ai_guide_text())
+        guide_frame = tk.Frame(self.grid_frame, bg=THEME.BG_DEEP)
+        guide_frame.grid(row=cur_row, **grid_args)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=1)
+        guide_frame.grid_columnconfigure(0, weight=1)
+        guide_frame.grid_rowconfigure(0, weight=1)
+        self.text_ai_guide = tk.Text(
+            guide_frame,
+            height=5, wrap=tk.WORD,
+            font=GUI_STYLE.font_normal("Segoe UI Emoji",22),
+            relief=tk.SUNKEN, padx=5, pady=5,
+            spacing1=2, spacing3=2,
+            )
+        self.text_ai_guide.grid(row=0, column=0, sticky=tk.NSEW)
+        guide_scrollbar = ttk.Scrollbar(
+            guide_frame, orient=tk.VERTICAL, command=self.text_ai_guide.yview)
+        guide_scrollbar.grid(row=0, column=1, sticky=tk.NS)
+        self.text_ai_guide.configure(yscrollcommand=guide_scrollbar.set)
+        self.text_ai_guide.tag_configure('guide', justify=tk.LEFT, spacing1=2, spacing3=2)
+        THEME.style_text(self.text_ai_guide, 13)
+        self.text_ai_guide.configure(state=tk.DISABLED)
+
+        # === game info ===
+        cur_row += 1
+        _label = ttk.Label(self.grid_frame, text=self.st.lan().GAME_INFO)
+        _label.grid(row=cur_row, **grid_args)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=0)
+        cur_row += 1
+        self.gameinfo_var = tk.StringVar()
+        self.text_gameinfo = tk.Label(
+            self.grid_frame,
+            textvariable=self.gameinfo_var,
+            height=2, anchor=tk.W, justify=tk.LEFT,
+            font=GUI_STYLE.font_normal("Segoe UI Emoji",22),
+            relief=tk.FLAT, padx=5,pady=5,
+            bg=THEME.BG_PANEL, fg=THEME.TEXT_PRIMARY,
+            highlightbackground=THEME.BORDER,
+            )
+        self.text_gameinfo.grid(row=cur_row, **grid_args)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=1)
+
+        # === 预警详情（规则引擎，桌面补充） ===
+        cur_row += 1
+        _label = ttk.Label(self.grid_frame, text='🛡 预警详情')
+        _label.grid(row=cur_row, **grid_args)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=0)
+        cur_row += 1
+        self.warning_frame = tk.Frame(self.grid_frame, bg=THEME.BG_DEEP)
+        self.warning_frame.grid(row=cur_row, **grid_args)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=1)
+        self.text_warnings = tk.Text(
+            self.warning_frame, height=4, wrap=tk.WORD,
+            font=GUI_STYLE.font_normal("Microsoft YaHei", 10),
+            relief=tk.FLAT, padx=4, pady=4,
+        )
+        THEME.style_text(self.text_warnings, 10)
+        self.text_warnings.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        w_scroll = ttk.Scrollbar(self.warning_frame, orient=tk.VERTICAL,
+                                 command=self.text_warnings.yview)
+        w_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        self.text_warnings.configure(yscrollcommand=w_scroll.set, state=tk.DISABLED)
+
+        # === Model info ===
+        cur_row += 1
+        self.model_bar = StatusBar(self.grid_frame, 2)
+        self.model_bar.grid(row=cur_row, column=0, sticky='ew', padx=1, pady=1)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=0)
+        
+        # === status bar ===
+        cur_row += 1
+        self.status_bar = StatusBar(self.grid_frame, 3)
+        self.status_bar.grid(row=cur_row, column=0, sticky='ew', padx=1, pady=1)
+        self.grid_frame.grid_rowconfigure(cur_row, weight=0)
+    
+    def _sync_ai_guide_text(self):
+        """Mirror ai_guide_var into the read-only Text widget.
+
+        ai_guide_var is retained for compatibility; all writes still go through
+        tk.StringVar.set(), and this method (also attached as a write trace)
+        keeps the scrollable Text widget in sync.
+        """
+        if not hasattr(self, 'text_ai_guide'):
+            return
+        value = self.ai_guide_var.get()
+        self.text_ai_guide.configure(state=tk.NORMAL)
+        self.text_ai_guide.delete('1.0', tk.END)
+        if value:
+            self.text_ai_guide.insert('1.0', value, 'guide')
+        self.text_ai_guide.configure(state=tk.DISABLED)
+        self.text_ai_guide.yview_moveto(0.0)
+
+    def _update_warning_detail_text(self):
+        """把 bot_manager 的最新预警详情镜像到桌面只读 Text（仅在变化时刷新）。"""
+        if not hasattr(self, 'text_warnings'):
+            return
+        warnings = list(getattr(self.bot_manager, 'current_warnings', []))
+        lines = []
+        for w in warnings:
+            lines.extend(w.detail_lines())
+            lines.append('')
+        text = '\n'.join(lines) if lines else '（当前无预警）'
+        if text == getattr(self, '_last_warning_text', None):
+            return
+        self._last_warning_text = text
+        self.text_warnings.configure(state=tk.NORMAL)
+        self.text_warnings.delete('1.0', tk.END)
+        self.text_warnings.insert('1.0', text)
+        self.text_warnings.configure(state=tk.DISABLED)
+
+    def report_callback_exception(self, exc, val, tb):
+        """ override exception handling: write to log and surface in status bar"""
+        LOGGER.error("GUI uncaught exception: %s", exc, exc_info=True)
+        if getattr(self, 'status_bar', None) is not None:
+            try:
+                self.status_bar.update_column(2, f"GUI error: {exc}", self.icon_red)
+            except Exception:  # pylint: disable=bare-except
+                pass
+        # super().report_callback_exception(exc, val, tb)
+    
+    def _on_autojoin_level_selected(self, _event):
+        new_value = self.auto_join_level_var.get()    # convert to index
+        self.st.auto_join_level = self.st.lan().GAME_LEVELS.index(new_value)
+        
+        
+    def _on_autojoin_mode_selected(self, _event):
+        new_mode = self.auto_join_mode_var.get()  # convert to string
+        new_mode = self.st.lan().GAME_MODES.index(new_mode)
+        new_mode = GAME_MODES[new_mode]
+        self.st.auto_join_mode = new_mode
+        
+
+    def _on_btn_start_browser_clicked(self):
+        self.btn_start_browser.config(state=tk.DISABLED)
+        self.bot_manager.start_browser()
+        
+
+    def _on_switch_hud_clicked(self):
+        self.switch_overlay.switch_mid()
+        if not self.st.enable_overlay:
+            self.bot_manager.enable_overlay()
+        else:
+            self.bot_manager.disable_overlay()
+            
+            
+    def _on_switch_autoplay_clicked(self):
+        self.switch_autoplay.switch_mid()
+        if self.st.enable_automation:
+            self.bot_manager.disable_automation()
+        else:
+            self.bot_manager.enable_automation()
+            
+
+    def _on_switch_autojoin_clicked(self):
+        self.switch_autojoin.switch_mid()
+        if self.st.auto_join_game:
+            self.bot_manager.disable_autojoin()
+        else:
+            self.bot_manager.enable_autojoin()
+            
+
+    def _on_btn_mode_clicked(self):
+        """运行时切换 MITM(Copilot) / Vision(纯视觉) 模式。"""
+        target = not getattr(self.st, 'enable_mitm', True)
+        self.bot_manager.request_mode(target)
+        # 实际切换在 bot 线程完成，状态栏会在下一帧反映当前模式
+
+    def _on_btn_replay_clicked(self):
+        """打开复盘统计窗口"""
+        ReplayWindow(self, self.st)
+
+    def _on_btn_log_clicked(self):
+        # LOGGER.debug('Open log')
+        try:
+            if os.name != 'nt':
+                raise OSError("Opening files from the GUI is only supported on Windows")
+            os.startfile(LogHelper.log_file_name)   # pylint: disable=no-member
+        except Exception as e:
+            LOGGER.warning('Could not open log file: %s', e)
+            messagebox.showerror(
+                self.st.lan().APP_TITLE,
+                f"Could not open log file: {e}",
+                parent=self)
+        
+
+    def _on_btn_settings_clicked(self):
+        # open settings dialog (modal/blocking)
+        settings_window = SettingsWindow(self, self.st)
+        settings_window.transient(self)
+        settings_window.grab_set()
+        self.wait_window(settings_window)
+        
+        if settings_window.exit_save:
+            if settings_window.model_updated:
+                self.bot_manager.set_bot_update()
+            if settings_window.gui_need_reload:
+                self.reload_gui()
+            # MITM port/proxy changes require a full program restart. The old
+            # bot_manager.set_mitm_proxinject_update() call was disabled because
+            # the method may not exist; surface a restart hint to the user instead.
+            if getattr(settings_window, 'mitm_proxinject_updated', False):
+                messagebox.showinfo(
+                    self.st.lan().SETTINGS,
+                    self.st.lan().SETTINGS_TIPS,
+                    parent=self)
+            
+
+    def _on_btn_help_clicked(self):
+        # open help dialog        
+        help_win = HelpWindow(self, self.st, self.updater)
+        help_win.transient(self)
+        help_win.grab_set()
+        return help_win
+
+    def _bind_hotkeys(self):
+        """Bind global keyboard shortcuts.
+
+        F1 opens help, Ctrl+, opens settings and Ctrl+Q exits. bind_all is used
+        so the shortcuts work even when a child widget (e.g. a Combobox) has
+        focus; these key combinations are not claimed by ttk widgets.
+        """
+        self.bind_all('<F1>', lambda _e: self._on_btn_help_clicked())
+        self.bind_all('<Control-comma>', lambda _e: self._on_btn_settings_clicked())
+        self.bind_all('<Control-q>', lambda _e: self._on_exit())
+        self.bind_all('<Control-Q>', lambda _e: self._on_exit())
+
+    def _on_exit(self):
+        # Exit the app
+        # pop up that confirm if the user really wants to quit
+        if messagebox.askokcancel(self.st.lan().EXIT, self.st.lan().EIXT_CONFIRM, parent=self):
+            try:
+                LOGGER.info("Exiting GUI and program")
+                self.status_bar.update_column(2, self.st.lan().EXIT + "ing...", self.icon_yellow)
+                self.update_idletasks()
+                self.st.save_json()
+                self.bot_manager.stop(True)
+            except: #pylint:disable=bare-except
+                pass
+            self.quit()
+            
+            
+    def reload_gui(self):
+        """ Clear UI compontes and rebuid widgets"""       
+        for widget in self.winfo_children():
+            widget.destroy()
+        self._create_widgets()
+        
+
+    def _update_gui_info(self):
+        """ Update GUI widgets status with latest info from bot manager"""
+        try:
+            self._update_gui_info_inner()
+        except Exception as e:
+            LOGGER.error("Error updating GUI: %s", e, exc_info=True)
+        self.after(self.gui_update_delay, self._update_gui_info)
+            
+    def _update_gui_info_inner(self):
+        """ Update GUI widgets status with latest info from bot manager"""
+        # start browser button state
+        if not self.bot_manager.browser.is_running():
+            if self.bot_manager.get_game_client_type() == GameClientType.PROXY:
+                self.btn_start_browser.config(state=tk.DISABLED)    # disable when proxy client running
+            else:
+                self.btn_start_browser.config(state=tk.NORMAL)
+        else:
+            self.btn_start_browser.config(state=tk.DISABLED)
+
+        # help button
+        if self.updater.update_status in (
+            UpdateStatus.NEW_VERSION,
+            UpdateStatus.DOWNLOADING,
+            UpdateStatus.UNZIPPING,
+            UpdateStatus.PREPARED
+        ):
+            self.toolbar.set_img(self.btn_help, 'help_update.png')
+        else:
+            self.toolbar.set_img(self.btn_help, 'help.png')
+        
+        # update switch states
+        sw_list = [
+            (self.switch_overlay, lambda: self.st.enable_overlay),
+            (self.switch_autoplay, lambda: self.st.enable_automation),
+            (self.switch_autojoin, lambda: self.st.auto_join_game)
+        ]
+        for sw, func in sw_list:
+            if func():
+                sw.switch_on()
+            else:
+                sw.switch_off()
+
+        # Update AI guide from Reaction
+        pending_reaction = self.bot_manager.get_pending_reaction()
+        if pending_reaction:
+            ai_guide_str, options = mjai_reaction_2_guide(pending_reaction, 3, self.st.lan())
+            ai_guide_str += '\n'
+            for tile_str, weight in options:
+                ai_guide_str += f" {tile_str:8}  {weight*100:4.0f}%\n"
+            self.ai_guide_var.set(ai_guide_str)
+            self._sync_ai_guide_text()
+        else:
+            self.ai_guide_var.set("")
+            self._sync_ai_guide_text()
+
+        # update game info: display tehai + tsumohai
+        gi:GameInfo = self.bot_manager.get_game_info()
+        if gi and gi.my_tehai:
+            tehai = gi.my_tehai
+            tsumohai = gi.my_tsumohai
+            hand_str = ''.join(MJAI_TILE_2_UNICODE[t] for t in tehai)
+            if tsumohai:
+                hand_str += f" + {MJAI_TILE_2_UNICODE[tsumohai]}"
+            self.gameinfo_var.set(hand_str)
+        else:
+            self.gameinfo_var.set("")
+
+        # 预警详情（规则引擎）
+        self._update_warning_detail_text()
+
+        # bot/model info
+        if self.bot_manager.is_bot_created():
+            mode_strs = []
+            for m in GameMode:
+                if m in self.bot_manager.bot.supported_modes:
+                    mode_strs.append('✔' + m.value)
+                else:
+                    mode_strs.append('✖' + m.value)
+            mode_str = ' | '.join(mode_strs)
+            text = f"{self.st.lan().MODEL}: {self.st.model_type} ({mode_str})"
+            self.model_bar.update_column(0, text, self.icon_green)
+            if self.bot_manager.is_game_syncing():
+                self.model_bar.update_column(1, '⌛ ' + self.st.lan().SYNCING)
+            elif self.bot_manager.is_bot_calculating():
+                self.model_bar.update_column(1, '⌛ ' + self.st.lan().CALCULATING)
+            else:
+                self.model_bar.update_column(1, 'ℹ️' + self.bot_manager.bot.info_str)
+        else:   # bot is not ready
+            if self.bot_manager.is_loading_bot:
+                text = self.st.lan().MODEL_LOADING
+                icon = self.icon_yellow
+            else:
+                text = self.st.lan().MODEL_NOT_LOADED
+                icon = self.icon_red
+            self.model_bar.update_column(0, text, icon)
+            self.model_bar.update_column(1, '')
+
+        # Status bar
+        # 当前运行模式（MITM / Vision）
+        mode_label = 'MITM' if getattr(self.st, 'enable_mitm', True) else 'Vision'
+        if self.bot_manager.pending_mode_switch is not None:
+            mode_label += ' (切换中…)'
+
+        # main thread
+        fps_disp = min([999, self.bot_manager.fps_counter.fps])
+        fps_str = f"({fps_disp:3.0f})"
+        thread_label = f"{mode_label} | {self.st.lan().MAIN_THREAD}{fps_str}"
+        if self.bot_manager.is_running():       # main thread
+            self.status_bar.update_column(0, thread_label, self.icon_green)
+        else:
+            self.status_bar.update_column(0, thread_label, self.icon_red)        
+
+        # client/browser
+        client_type = self.bot_manager.get_game_client_type()
+        if client_type == GameClientType.PLAYWRIGHT:
+            fps_disp = min(999, self.bot_manager.browser.fps_counter.fps)
+            fps_str = f"({fps_disp:3.0f})"
+            status_str = self.st.lan().BROWSER+fps_str
+            if self.bot_manager.browser.is_running():
+                icon = self.icon_green
+            else:
+                icon = self.icon_gray
+        elif client_type == GameClientType.PROXY:
+            status_str = self.st.lan().PROXY_CLIENT
+            icon = self.icon_green
+        else:
+            status_str = self.st.lan().GAME_NOT_RUNNING
+            icon = self.icon_ready
+        self.status_bar.update_column(1, status_str, icon)
+            
+        # status (last col)
+        status_str, icon = self._get_status_text_icon(gi)
+        self.status_bar.update_column(2, status_str, icon)
+        
+        ### update overlay
+        self.bot_manager.update_overlay()
+
+    def _get_status_text_icon(self, gi:GameInfo) -> tuple[str, str]:
+        # Get text and icon for status bar last column, based on bot running info
+        # show info as : thread error > game error > game status
+        bot_exception = self.bot_manager.main_thread_exception
+        if bot_exception:
+            return error_to_str(bot_exception, self.st.lan()), self.icon_red
+        else:   # no exception in bot manager
+            pass
+        
+        game_error:Exception = self.bot_manager.get_game_error()
+        if game_error:
+            return error_to_str(game_error, self.st.lan()), self.icon_red
+        if self.bot_manager.is_browser_zoom_off():
+            return self.st.lan().BROWSER_ZOOM_OFF, self.icon_red        
+            
+        if self.bot_manager.is_in_game():
+            info_str = self.st.lan().GAME_RUNNING
+            if self.bot_manager.is_game_syncing():
+                info_str += " - " + self.st.lan().SYNCING
+                return info_str, self.icon_green
+            else:   # game in progress
+                if gi and gi.bakaze:
+                    info_str += ' '.join([
+                        "", "-",
+                        f"{self.st.lan().mjai2str(gi.bakaze)}",
+                        f"{gi.kyoku} {self.st.lan().KYOKU}",
+                        f"{gi.honba} {self.st.lan().HONBA}",
+                    ])
+                else:
+                    info_str += " - " + self.st.lan().GAME_STARTING
+                return info_str, self.icon_green
+        else:
+            state_dict = {
+                UiState.MAIN_MENU: self.st.lan().MAIN_MENU,
+                UiState.GAME_ENDING: self.st.lan().GAME_ENDING,
+                UiState.NOT_RUNNING: self.st.lan().GAME_NOT_RUNNING,
+            }
+            info_str = self.st.lan().READY_FOR_GAME + " - " + state_dict.get(self.bot_manager.automation.ui_state, "")
+            return info_str, self.icon_ready

@@ -1,0 +1,149 @@
+# MahjongCopilotLite
+
+雀魂（Mahjong Soul）AI 辅助程序的**轻量版**：ONNX 推理 + 系统浏览器，包体从 922 MB 降到约 150 MB。
+
+> 这是独立子项目，与上级 `MahjongCopilot` 目录**代码同源但不共享 git**。
+> 上级目录用于实验与三麻训练；本目录是整理后的干净开发主线。
+
+---
+
+## 快速开始
+
+```bash
+# 1) 建虚拟环境（Python 3.12）
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 2) 安装浏览器内核（若用系统 Edge/Chrome 可跳过）
+set PLAYWRIGHT_BROWSERS_PATH=0
+.venv\Scripts\python.exe -m playwright install chromium
+
+# 3) 启动
+.venv\Scripts\python.exe main.py
+```
+
+首次启动会弹 UAC，需要管理员权限安装 MITM 根证书（一次性）。
+
+---
+
+## 目录结构
+
+```
+MahjongCopilotLite/
+├── main.py                 程序入口
+├── bot_manager.py          编排层（主循环/消息分发/线程协调）
+├── liqi.py                 雀魂协议解析
+├── mitm.py                 MITM 抓包/改包
+├── version                 版本号
+│
+├── bot/                    模型层
+│   ├── bot.py              Bot 抽象基类
+│   ├── factory.py          按设置创建 Bot
+│   ├── local/              本地 Mortal 模型
+│   │   ├── engine.py       torch 推理后端
+│   │   ├── onnx_engine.py  ONNX 推理后端（轻量，推荐）
+│   │   ├── model.py        Brain/DQN 网络结构（4 麻）
+│   │   └── model3p.py      网络结构（3 麻）
+│   ├── mjapi/              在线 MJAPI 服务客户端
+│   └── akagiot/            AkagiOT 在线服务
+│
+├── game/                   游戏逻辑
+│   ├── game_state.py       liqi → mjai 状态机
+│   ├── browser.py          Playwright 浏览器 + HUD
+│   ├── automation.py       自动打牌（点击/拖拽）
+│   ├── hud_style.py        HUD 绘制（生成 JS）
+│   ├── warning_rules.py    规则预警引擎
+│   ├── analyzer.py         牌效分析
+│   ├── winrate.py          胜率估计
+│   ├── replay.py           牌谱记录
+│   ├── skin_unlock.py      全解锁（MITM 改包）
+│   └── img_proc.py         截图识别
+│
+├── common/                 公共层
+│   ├── settings.py         设置项定义与校验
+│   ├── lan_str.py          中英文文案
+│   ├── mj_helper.py        麻将工具函数
+│   ├── utils.py            路径/进程/DPI 等工具
+│   └── log_helper.py       日志配置
+│
+├── gui/                    tkinter 桌面界面
+│   ├── main_gui.py         主窗口
+│   ├── settings_window.py  设置窗口
+│   ├── replay_window.py    牌谱统计窗口
+│   ├── help_window.py      帮助/更新窗口
+│   ├── widgets.py          自定义控件
+│   ├── utils.py            GUI 工具
+│   └── theme.py            配色主题
+│
+├── liqi_proto/             由 .proto 生成的 protobuf 绑定（勿手改）
+├── libriichi/              Rust 扩展（4 麻规则内核）
+├── libriichi3p/            Rust 扩展（3 麻规则内核）
+├── resources/              图标、帮助图、全解锁 ID 表
+├── models/                 模型权重（已内置）
+├── scripts/                导出/构建脚本
+├── tools/                  评测与调试脚本（非运行时）
+├── tests/                  pytest 测试（135 项）
+├── docs/                   架构/调试/配置文档
+├── build/                  打包产物与打包脚本输出目录
+└── assets/                 README 截图
+```
+
+详见 [`docs/STRUCTURE.md`](docs/STRUCTURE.md)。
+
+---
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [`AGENTS.md`](AGENTS.md) | **AI 调试入口**：硬约束、错误速查表、验证命令 |
+| [`docs/STRUCTURE.md`](docs/STRUCTURE.md) | 目录职责与文件归属说明 |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 分层、线程模型、数据流、协议 |
+| [`docs/DEBUGGING.md`](docs/DEBUGGING.md) | 按症状排查手册 |
+| [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) | 全量设置项与生效时机 |
+| [`docs/BUILD.md`](docs/BUILD.md) | 打包说明（轻量包制作流程） |
+
+---
+
+## 内置模型
+
+| 文件 | 用途 | 大小 |
+|---|---|---|
+| `models/mortal_official.onnx` + `.json` | **4 麻推理（默认，ONNX）** | 42 MB |
+| `models/mortal_official.pth` | 4 麻（torch 后端备用） | 125 MB |
+| `models/mortal_sanma.pth` | **3 麻推理** | 29 MB |
+
+> 3 麻依赖 `libriichi3p/*.pyd`（24 MB，已内置）。
+> 若想减小体积，可删除 `mortal_official.pth`（仅在切回 torch 后端时需要）。
+
+---
+
+## 体积对比
+
+| 方案 | 压缩后 | 说明 |
+|---|---|---|
+| 旧版（torch + 自带 Chromium） | 922 MB | 需要 1.2 GB torch 依赖 |
+| **本轻量版（ONNX + 系统浏览器）** | **~150 MB** | 依赖 onnxruntime(54MB) |
+
+---
+
+## 测试
+
+```bash
+.venv\Scripts\python.exe -m pytest tests/ -q    # 135 passed
+```
+
+---
+
+## 注意
+
+- 第三方辅助可能违反游戏服务条款，风险自负
+- 首次运行需管理员权限（安装 MITM 证书）
+- 全解锁功能默认关闭，开启后仅本地视觉生效，**可能封号**
+
+---
+
+## 许可
+
+GPLv3，见 [LICENSE](LICENSE)。
+设计与功能实现参考 [Akagi](https://github.com/shinkuan/Akagi)。

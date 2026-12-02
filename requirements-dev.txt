@@ -1,0 +1,17 @@
+# MahjongCopilotLite —— 开发依赖（仅在需要「导出 ONNX 模型」时安装）
+#
+# 安装：
+#   .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+#
+# ⚠️ 关键版本约束：
+#   onnx 必须锁 1.16.2 —— 更新的 onnx 要求 protobuf>=6.31，
+#   会顶掉 mitmproxy 需要的 protobuf<5，导致 MITM 完全不可用。
+#
+# 安装顺序建议：
+#   1) 先装 requirements.txt（保证 protobuf 4.x）
+#   2) 再装本文件
+#   3) 装完自检：python -c "import mitmproxy, onnx, torch; print('ok')"
+
+onnx==1.16.2
+torch==2.4.1
+--extra-index-url https://download.pytorch.org/whl/cpu
