@@ -48,3 +48,6 @@ models/*.onnx
 # pytest 临时目录（跑测试时可能生成在项目内）
 pytest-of-*/
 .pytest_tmp*/
+
+# pytest 临时目录
+tmp[0-9a-z_]*/
