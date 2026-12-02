@@ -44,3 +44,7 @@ models/*.pth
 models/*.onnx
 # 但保留元数据 json（很小，便于追溯模型配置）
 !models/*.json
+
+# pytest 临时目录（跑测试时可能生成在项目内）
+pytest-of-*/
+.pytest_tmp*/

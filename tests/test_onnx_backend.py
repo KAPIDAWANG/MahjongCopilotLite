@@ -111,7 +111,13 @@ def _make_bot(tmp_path, backend, has_onnx, monkeypatch, torch_ok=True, onnx_ok=T
 
     # get_engine 现在是延迟导入（bot.local.bot_local 内 `from bot.local.engine import get_engine`），
     # 所以必须 patch 到来源模块 bot.local.engine 上。
-    import bot.local.engine as EN
+    # 轻量环境无 torch 时，torch 引擎模块无法导入 —— 跳过涉及 torch 的用例。
+    try:
+        import bot.local.engine as EN
+    except ModuleNotFoundError as e:
+        if 'torch' in str(e):
+            pytest.skip('torch not installed (lite env)')
+        raise
     monkeypatch.setattr(EN, 'get_engine', fake_torch, raising=False)
     import bot.local.onnx_engine as OE
     monkeypatch.setattr(OE, 'get_onnx_engine', fake_onnx)
@@ -200,7 +206,12 @@ def test_backend_3p_uses_onnx(tmp_path, monkeypatch):
         return _FakeEngine('torch3p')
 
     import bot.local.onnx_engine as OE
-    import bot.local.engine3p as E3
+    try:
+        import bot.local.engine3p as E3
+    except ModuleNotFoundError as e:
+        if 'torch' in str(e):
+            pytest.skip('torch not installed (lite env)')
+        raise
     import libriichi3p          # noqa: F401  确保 libriichi3p 可导入
     monkeypatch.setattr(OE, 'get_onnx_engine', fake_onnx)
     monkeypatch.setattr(E3, 'get_engine', fake_torch_3p)

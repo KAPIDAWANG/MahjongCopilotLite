@@ -29,13 +29,16 @@ New-Item -ItemType Directory -Path $Dist  -Force | Out-Null
 Info "Copying source..."
 $excludeNames = @('.git','.venv','__pycache__','log','replays','browser_data','mitm_config',
                   'static_cache','build','dist','dist_release','temp','tmp','.pytest_cache',
-                  '_sanma_work','.agent-teams','proxinject')
+                  '_sanma_work','.agent-teams','proxinject','models')
+# 额外排除：pytest 临时目录（跑测试后可能在项目内生成）
+$excludePatterns = @('pytest-of-*', '.pytest_tmp*')
 $excludeFiles = @('*.pyc','*.log','*.bak','*.gz','settings.json','skin_unlock_config.json')
 Get-ChildItem $Root -Force | Where-Object {
     $n = $_.Name
     if ($excludeNames -contains $n) { return $false }
     if ($_.Extension -in @('.pyc','.log','.bak','.gz')) { return $false }
     if ($n -in @('settings.json','skin_unlock_config.json')) { return $false }
+    foreach ($pat in $excludePatterns) { if ($n -like $pat) { return $false } }
     return $true
 } | ForEach-Object { Copy-Item $_.FullName -Destination $Stage -Recurse -Force }
 Ok "source copied"
@@ -78,13 +81,17 @@ Ok "prune done"
 
 # ---------- 3. 模型 ----------
 Info "Checking models..."
+New-Item -ItemType Directory -Path (Join-Path $Stage 'models') -Force | Out-Null
 $need = @(
     'models\mortal_official.onnx','models\mortal_official.json',
     'models\mortal_sanma.onnx','models\mortal_sanma.json'
 )
 foreach ($m in $need) {
     $p = Join-Path $Root $m
-    if (Test-Path $p) { Ok ("  {0} ({1:N1} MB)" -f $m, ((Get-Item $p).Length / 1MB)) }
+    if (Test-Path $p) {
+        Copy-Item $p (Join-Path $Stage 'models') -Force
+        Ok ("  {0} ({1:N1} MB)" -f $m, ((Get-Item $p).Length / 1MB))
+    }
     else { Warn ("  MISSING: {0}  -> 跑 scripts\export_onnx*.py" -f $m) }
 }
 # .pth 可选：默认不打包（只在用 torch 后端时需要，会 +154MB）
@@ -92,8 +99,9 @@ $includePth = $false
 if ($includePth) {
     Copy-Item (Join-Path $Root 'models\mortal_official.pth') (Join-Path $Stage 'models') -Force -ErrorAction SilentlyContinue
     Copy-Item (Join-Path $Root 'models\mortal_sanma.pth')    (Join-Path $Stage 'models') -Force -ErrorAction SilentlyContinue
+    Ok "  .pth 已打包（torch 后端可用）"
 } else {
-    Ok "  .pth 未打包（省 154MB；如需 torch 后端请改 `$includePth = `$true）"
+    Ok "  .pth 未打包（省 154MB；如需 torch 后端请把 `$includePth 改为 `$true）"
 }
 
 # ---------- 4. 3麻 Rust 扩展（必需） ----------
