@@ -135,6 +135,15 @@ MahjongCopilotLite/
 
 ---
 
+## 要求
+
+- Windows 10/11 x64
+- **已安装 Microsoft Edge（Win10/11 一般自带）或 Google Chrome**
+  - 本轻量版**不带内置 Chromium**（省 286 MB）
+  - 两者都没有时：程序会在状态栏提示解决方法，不会静默失败
+  - 也可自行安装内置内核：`.venv\Scripts\python.exe -m playwright install chromium`，
+    再把设置「浏览器内核」改回「自带 Chromium」
+
 ## 注意
 
 - 第三方辅助可能违反游戏服务条款，风险自负

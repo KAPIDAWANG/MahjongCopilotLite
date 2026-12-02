@@ -106,7 +106,34 @@ cd <解压目录>
 | 包体仍然很大 | 排除规则路径写错（少了 `Lib\site-packages\` 前缀） | 检查脚本 `$excludeDirs` |
 | 中文文件名乱码 | PowerShell 输出编码 | 仅显示问题，zip 内正确 |
 | `Compress-Archive` 报路径过长 | Windows 260 字符限制 | 缩短解压路径，或用 7z |
-| 对方机器没装 Edge/Chrome | 系统浏览器不存在 | `channel_fallback_order` 会回退 bundled，但轻量包无 bundled → 需提示装浏览器 |
+| 对方机器没装 Edge/Chrome | 系统浏览器不存在，且轻量包不带 Chromium | 程序会在状态栏显示**可操作提示**（安装 Edge/Chrome，或 `playwright install chromium` 并改回「自带 Chromium」）。详见下节。 |
+
+---
+
+## 五之二、浏览器依赖与降级行为
+
+轻量包**不带** Chromium（省 286 MB），因此依赖系统浏览器。启动时的行为：
+
+```
+browser_channel = msedge  →  尝试 msedge → 失败 → 尝试 bundled(内置 Chromium)
+                                        ↘ 都失败 → 状态栏红色提示 + 日志写明解决方法
+```
+
+**给测试者的前置要求**（务必写进发放说明）：
+
+> 需要 Windows 10/11，且已安装 **Microsoft Edge**（系统一般自带）**或 Google Chrome**。
+
+**如果对方既没有 Edge 也没有 Chrome**，程序不会静默失败，而是：
+
+1. GUI 状态栏（最后一列）显示红色：`无法启动浏览器。本轻量版不带内置 Chromium，需要系统安装 Microsoft Edge 或 Google Chrome。`
+2. 日志 `log/*.log` 记录完整提示与最后一次失败原因
+3. 解决方法写在提示里：
+   - 装 Edge / Chrome，或
+   - 装内置内核：`.venv\Scripts\python.exe -m playwright install chromium`，
+     再把设置「浏览器内核」改回「自带 Chromium」
+
+> 实现位置：`game/browser.py` 的 `browser_unavailable_hint()` + `GameBrowser.get_browser_error()`；
+> GUI 展示：`gui/main_gui.py` 的 `_get_status_text_icon()`（跟在 game_error 之后、zoom 检查之前）。
 
 ---
 

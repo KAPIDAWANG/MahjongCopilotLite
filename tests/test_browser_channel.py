@@ -114,3 +114,37 @@ def test_launch_falls_back_when_edge_missing(monkeypatch):
     assert launched == 'context-for-bundled'
     assert fake.calls[0] == 'msedge' and fake.calls[-1] == 'bundled'
     assert 'msedge' in gb.last_error
+
+
+# ---------- 无浏览器时的友好提示 ----------
+def test_hint_zh_by_default():
+    from game.browser import browser_unavailable_hint, NO_BROWSER_HINT_EN
+    txt = browser_unavailable_hint(None)
+    assert 'Edge' in txt and 'Chrome' in txt
+    assert 'playwright install chromium' in txt
+    assert txt != NO_BROWSER_HINT_EN
+
+
+def test_hint_en_for_english_lan():
+    from game.browser import browser_unavailable_hint, NO_BROWSER_HINT_EN
+
+    class _L:
+        code = 'EN'
+
+    assert browser_unavailable_hint(_L()) == NO_BROWSER_HINT_EN
+
+
+def test_hint_zh_for_zh_lan():
+    from game.browser import browser_unavailable_hint, NO_BROWSER_HINT_ZH
+
+    class _L:
+        code = 'ZHS'
+
+    assert browser_unavailable_hint(_L()) == NO_BROWSER_HINT_ZH
+
+
+def test_browser_error_default_none():
+    """正常情况不应误报「无浏览器」。"""
+    from game.browser import GameBrowser
+    gb = GameBrowser(1280, 720)
+    assert gb.get_browser_error() is None

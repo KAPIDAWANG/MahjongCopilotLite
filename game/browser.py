@@ -65,6 +65,35 @@ CHANNEL_FALLBACK = {
     'auto': ['msedge', 'chrome', 'bundled'],
 }
 
+# 浏览器不可用时的可操作提示（会显示在 GUI 状态栏 / 错误弹窗）
+NO_BROWSER_HINT_ZH = (
+    "无法启动浏览器。本轻量版不带内置 Chromium，需要系统安装 "
+    "Microsoft Edge 或 Google Chrome。\n\n"
+    "解决方法（任选一）：\n"
+    "  1) 安装 Microsoft Edge（Win10/11 一般自带）或 Google Chrome\n"
+    "  2) 或安装内置内核后把设置「浏览器内核」改回「自带 Chromium」：\n"
+    "     .venv\\Scripts\\python.exe -m playwright install chromium"
+)
+NO_BROWSER_HINT_EN = (
+    "Cannot launch a browser. This lite build has no bundled Chromium; "
+    "a system Microsoft Edge or Google Chrome is required.\n\n"
+    "Fix (any one):\n"
+    "  1) Install Microsoft Edge (usually preinstalled on Win10/11) or Google Chrome\n"
+    "  2) Or install the bundled engine and set «Browser engine» back to «Bundled Chromium»:\n"
+    "     .venv\\Scripts\\python.exe -m playwright install chromium"
+)
+
+
+def browser_unavailable_hint(lan=None) -> str:
+    """返回本地化的「无可用浏览器」提示文本。"""
+    try:
+        code = getattr(lan, 'code', None) if lan else None
+        if code and str(code).upper().startswith('EN'):
+            return NO_BROWSER_HINT_EN
+    except Exception:
+        pass
+    return NO_BROWSER_HINT_ZH
+
 
 def channel_fallback_order(channel: str) -> list:
     """返回给定设置下的浏览器尝试顺序。未知值回退到 bundled。
@@ -109,6 +138,9 @@ class GameBrowser:
         self._last_update_time:float = 0
         self.zoomlevel_check:float = None
         self.last_error:str = None          # last browser start/runtime error, for GUI display
+        # 浏览器「完全不可用」时的可读提示（含解决方法）；GUI 状态栏优先展示它
+        self.browser_error:str = None
+        self.browser_error_detail:str = None
 
         # overlay info
         self._canvas_id = None              # for overlay
@@ -152,6 +184,8 @@ class GameBrowser:
         self._clear_action_queue()
         self._stop_event.clear()
         self.last_error = None      # clear previous error on (re)start
+        self.browser_error = None
+        self.browser_error_detail = None
         self._browser_thread = threading.Thread(
             target=self._run_browser_and_action_queue,
             args=(url, proxy, enable_chrome_ext, fullscreen, channel),
@@ -228,8 +262,17 @@ class GameBrowser:
                     self.last_error = f'{ch}: {e}'
                     LOGGER.warning('Browser launch failed for channel=%s: %s', ch, e)
             if self.context is None:
-                LOGGER.error('All browser channels failed (%s). Last error: %s',
-                             order, self.last_error)
+                # 所有内核都起不来：写入可读提示，供 GUI 状态栏/弹窗展示
+                detail = self.last_error or ''
+                self.browser_error = browser_unavailable_hint(
+                    getattr(self.st, '_lan', None))
+                self.browser_error_detail = detail
+                self.last_error = self.browser_error
+                LOGGER.error(
+                    'All browser channels failed (tried=%s).\n'
+                    'Hint: this LITE build requires system Edge/Chrome, or run '
+                    '"playwright install chromium" and set browser_channel=bundled.\n'
+                    'Last error: %s', order, detail)
                 return
 
             try:
@@ -319,6 +362,10 @@ class GameBrowser:
     def get_last_error(self) -> str:
         """Return the last browser start/runtime error message, or None."""
         return self.last_error
+
+    def get_browser_error(self) -> str:
+        """浏览器完全不可用时的可读提示（含解决方法）；正常时返回 None。"""
+        return self.browser_error
 
     def is_page_normal(self):
         """ return True if page is loaded """

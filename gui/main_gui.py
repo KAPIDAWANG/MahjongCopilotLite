@@ -542,6 +542,14 @@ class MainGUI(tk.Tk):
         game_error:Exception = self.bot_manager.get_game_error()
         if game_error:
             return error_to_str(game_error, self.st.lan()), self.icon_red
+
+        # 浏览器完全不可用（如轻量版未装 Edge/Chrome）——最高优先级给予可操作提示
+        _br = getattr(self.bot_manager, 'browser', None)
+        _berr = _br.get_browser_error() if (_br and hasattr(_br, 'get_browser_error')) else None
+        if _berr:
+            first_line = str(_berr).strip().splitlines()[0]
+            return first_line, self.icon_red
+
         if self.bot_manager.is_browser_zoom_off():
             return self.st.lan().BROWSER_ZOOM_OFF, self.icon_red        
             
