@@ -1,4 +1,4 @@
-﻿# 一键启动（轻量版）
+# 一键启动（轻量版）—— 首次运行自动自举环境
 # 用法: 右键「使用 PowerShell 运行」，或双击 一键运行.bat
 
 $ErrorActionPreference = 'Stop'
@@ -7,47 +7,39 @@ Set-Location $Root
 
 function Ok($m){ Write-Host "[ ok ] $m" -ForegroundColor Green }
 function Info($m){ Write-Host "[run ] $m" -ForegroundColor Cyan }
-function Fail($m){ Write-Host "[ERR ] $m" -ForegroundColor Red; Read-Host "按回车退出"; exit 1 }
+function Fail($m){ Write-Host "[ERR ] $m" -ForegroundColor Red; Write-Host "按回车退出"; Read-Host | Out-Null; exit 1 }
 
-# 1) 检查 Python 环境
-$py = Join-Path $Root '.venv\Scripts\python.exe'
-if (-not (Test-Path $py)) {
-    Fail "未找到 .venv\Scripts\python.exe。请先按 README 建虚拟环境并装依赖。"
+# 1) 探测系统 Python 3.12（bootstrap.py 会自己找，这里只做前置检查）
+$py = $null
+foreach ($cand in @($env:PYTHON, 'py', 'python3.12', 'python3', 'python')) {
+    if (-not $cand) { continue }
+    try {
+        if ($cand -eq 'py') {
+            & py -3.12 -c "import sys;assert sys.version_info[:2]==(3,12)" 2>$null
+        } else {
+            & $cand -c "import sys;assert sys.version_info[:2]==(3,12)" 2>$null
+        }
+        if ($LASTEXITCODE -eq 0) { $py = $cand; break }
+    } catch { }
 }
-Info "Python: $py"
-$ver = & $py --version 2>&1
-Ok $ver
-
-# 2) 依赖自检
-Info "检查依赖..."
-& $py -c "import mitmproxy, playwright, google.protobuf, numpy, PIL, onnxruntime" 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { Fail "依赖不完整，请运行: .venv\Scripts\python.exe -m pip install -r requirements.txt" }
-Ok "依赖完整"
-
-# 3) 模型自检
-$model4 = Join-Path $Root 'models\mortal_official.onnx'
-$model3 = Join-Path $Root 'models\mortal_sanma.onnx'
-if (Test-Path $model4) { Ok "4麻 ONNX: mortal_official.onnx" } else { Write-Host "[warn] 缺 4麻 ONNX（4麻不可用）" -ForegroundColor Yellow }
-if (Test-Path $model3) { Ok "3麻 ONNX: mortal_sanma.onnx" } else { Write-Host "[warn] 缺 3麻 ONNX（3麻不可用）" -ForegroundColor Yellow }
-
-# 4) 设置文件
-if (-not (Test-Path (Join-Path $Root 'settings.json'))) {
-    if (Test-Path (Join-Path $Root 'settings.template.json')) {
-        Copy-Item (Join-Path $Root 'settings.template.json') (Join-Path $Root 'settings.json')
-        Ok "已从模板创建 settings.json"
-    }
+if (-not $py -and (Test-Path (Join-Path $Root '.venvScriptspython.exe'))) {
+    $py = Join-Path $Root '.venvScriptspython.exe'
 }
+if (-not $py) { Fail '未找到 Python 3.12。请安装 Python 3.12 后重试（安装时勾选 Add to PATH）。' }
+Info "使用 Python: $py"
 
-# 5) 浏览器内核（可选）
-$env:PLAYWRIGHT_BROWSERS_PATH = '0'
-
-# 6) 启动（需要管理员权限安装 MITM 证书）
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin) {
-    Info "需要管理员权限安装 MITM 证书，正在提权..."
-    Start-Process -FilePath (Join-Path $Root '一键运行.bat') -Verb RunAs -WorkingDirectory $Root
-    exit 0
+# 2) 自举：建/修 venv、装依赖、生成配置、模型检测
+Info "首次运行自举检查..."
+if ($py -eq 'py') {
+    & py -3.12 (Join-Path $Root 'bootstrap.py')
+} else {
+    & $py (Join-Path $Root 'bootstrap.py')
 }
+if ($LASTEXITCODE -ne 0) { Fail "环境自举失败，请按上方提示处理。" }
+Ok "环境自举完成"
 
+# 3) 启动主程序（证书由程序内部以用户级权限安装，无需管理员）
+$venvPy = Join-Path $Root '.venvScriptspython.exe'
 Info "启动 MahjongCopilot Lite..."
-& $py main.py
+& $venvPy (Join-Path $Root 'main.py')
+if ($LASTEXITCODE -ne 0) { Fail "主程序退出码 $LASTEXITCODE" }

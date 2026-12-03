@@ -93,10 +93,6 @@ class SkinUnlock:
                 self.nickname = cfg['nickname']
             if isinstance(cfg.get('loading_image'), list):
                 self.loading_image = list(cfg['loading_image'])
-            # views_index 校验范围 0..9，非法回退
-            vi = cfg.get('views_index')
-            if isinstance(vi, int) and 0 <= vi <= 9:
-                self.views_index = vi
             raw_views = cfg.get('views')
             if isinstance(raw_views, list) and raw_views:
                 # 迁移/校验：只保留有 index + slots 的 dict 项
@@ -119,6 +115,12 @@ class SkinUnlock:
                     migrated.append({'index': idx, 'slots': slots})
                 if migrated:
                     self.views = migrated
+            # views_index 合法性：必须是实际存在的页面，而不是写死 0..9。
+            vi = cfg.get('views_index')
+            if isinstance(vi, int) and any(v.get('index') == vi for v in self.views):
+                self.views_index = vi
+            elif isinstance(vi, int) and 0 <= vi <= 9:
+                self.views_index = vi
             # character 合法性校验：非法 ID 会算出非法皮肤 → 黑屏
             valid_chars = {int(x) for x in self.max_data.get('character', [])}
             if self.character not in valid_chars and valid_chars:
@@ -215,6 +217,7 @@ class SkinUnlock:
             '.lq.Lobby.addFinishedEnding', '.lq.Lobby.updateCharacterSort',
             '.lq.Lobby.useTitle', '.lq.Lobby.setLoadingImage',
             '.lq.Lobby.saveCommonViews', '.lq.Lobby.useCommonView',
+            '.lq.Lobby.changeCommonView', '.lq.Lobby.changeCharacterView',
             '.lq.Lobby.receiveCharacterRewards', '.lq.Lobby.setRandomCharacter',
         }
         # 真实心跳必须原样放行：伪造空 contract 心跳会破坏保活、导致掉线。
@@ -276,12 +279,22 @@ class SkinUnlock:
                     target = {'index': save_index, 'slots': []}
                     self.views.append(target)
                 target['slots'] = slots
-                self.views_index = save_index
+                # 只有 is_use 为真时才切换当前使用页
                 if is_use:
                     self.views_index = save_index
             elif method == '.lq.Lobby.useCommonView':
                 d = pb.ReqUseCommonView.FromString(payload)
                 self.views_index = d.index
+            elif method == '.lq.Lobby.changeCommonView':
+                d = pb.ReqChangeCommonView.FromString(payload)
+                target = self._current_view()
+                if target is not None:
+                    self._upsert_slot(target, int(d.slot), int(d.value))
+            elif method == '.lq.Lobby.changeCharacterView':
+                d = pb.ReqChangeCharacterView.FromString(payload)
+                target = self._current_view()
+                if target is not None:
+                    self._upsert_slot(target, int(d.slot), int(d.item_id))
             elif method == '.lq.Lobby.loginBeat':
                 d = pb.ReqLoginBeat.FromString(payload)
                 # 只用非空 contract 覆盖，避免真实心跳的空值污染缓存
@@ -290,10 +303,25 @@ class SkinUnlock:
             # 选择类请求变更后落盘，关闭程序也不丢
             if method in ('.lq.Lobby.changeMainCharacter', '.lq.Lobby.changeCharacterSkin',
                           '.lq.Lobby.useTitle', '.lq.Lobby.setLoadingImage',
-                          '.lq.Lobby.saveCommonViews', '.lq.Lobby.useCommonView'):
+                          '.lq.Lobby.saveCommonViews', '.lq.Lobby.useCommonView',
+                          '.lq.Lobby.changeCommonView', '.lq.Lobby.changeCharacterView'):
                 self.save_config()
         except Exception as e:
             LOGGER.debug('remember request failed: %s', e)
+
+    def _current_view(self) -> dict | None:
+        for v in self.views:
+            if isinstance(v, dict) and v.get('index') == self.views_index:
+                return v
+        return None
+
+    def _upsert_slot(self, view: dict, slot: int, item_id: int):
+        slots = view.setdefault('slots', [])
+        for s in slots:
+            if s.get('slot') == slot:
+                s['item_id'] = item_id
+                return
+        slots.append({'slot': slot, 'item_id': item_id, 'type': 0, 'item_id_list': []})
 
     # ------------------------------------------------------------------
     # RES（服务端响应）
@@ -529,17 +557,19 @@ class SkinUnlock:
         for v in d.views:
             if v.index == self.views_index:
                 target = v; break
-        if target is not None:
-            target.ClearField('values')
-            for s in saved['slots']:
-                vs = target.values.add()
-                vs.slot = int(s.get('slot', 0))
-                vs.item_id = int(s.get('item_id', 0))
-                vs.type = int(s.get('type', 0))
-                try:
-                    vs.item_id_list.extend([int(x) for x in s.get('item_id_list', [])])
-                except Exception:
-                    pass
+        if target is None:
+            target = d.views.add()
+            target.index = self.views_index
+        target.ClearField('values')
+        for s in saved['slots']:
+            vs = target.values.add()
+            vs.slot = int(s.get('slot', 0))
+            vs.item_id = int(s.get('item_id', 0))
+            vs.type = int(s.get('type', 0))
+            try:
+                vs.item_id_list.extend([int(x) for x in s.get('item_id_list', [])])
+            except Exception:
+                pass
         if hasattr(d, 'use'):
             d.use = self.views_index
 

@@ -88,21 +88,8 @@ class BotManager:
         self._snapshot_lock = threading.Lock()
         # 运行时 MITM/Vision 模式切换请求（GUI 线程设置，bot 线程执行）
         self.pending_mode_switch:bool | None = None
-        # ⚠️ 全解锁改包（默认关闭）：注入到 MITM addon，由它转发前改包
-        if getattr(self.st, 'enable_skin_unlock', False):
-            try:
-                from game.skin_unlock import SkinUnlock
-                _su = SkinUnlock(
-                    fast_mode=getattr(self.st, 'skin_unlock_fast', False),
-                    emoji_unlock=getattr(self.st, 'enable_emoji_unlock', False))
-                self.mitm_server.ws_data_addon.skin_unlock = _su
-                self.mitm_server.ws_data_addon.skin_unlock_enabled = True
-                self.mitm_server.ws_data_addon.static_cache_enabled = getattr(
-                    self.st, 'static_cache_enabled', True)
-                LOGGER.warning('SKIN UNLOCK ENABLED (fast=%s, emoji=%s): local visual only, ban risk!',
-                               _su.fast_mode, _su.emoji_unlock)
-            except Exception as e:
-                LOGGER.warning('Skin unlock init failed: %s', e)
+        # ⚠️ 全解锁改包：统一由 _apply_skin_unlock_setting 管理（含运行时切换）
+        self._apply_skin_unlock_setting()
 
         # 胜率估计缓存（按局面签名，避免每帧蒙特卡洛）
         self._winrate_cache_sig = None
@@ -374,8 +361,36 @@ class BotManager:
             if name in (JOIN_GAME, END_GAME):
                 self.automation.stop_previous()
         
+    def _apply_skin_unlock_setting(self):
+        """按当前设置注入或撤销 MITM 全解锁改包器。"""
+        addon = self.mitm_server.ws_data_addon
+        if getattr(self.st, 'enable_skin_unlock', False):
+            try:
+                from game.skin_unlock import SkinUnlock
+                existing = getattr(addon, 'skin_unlock', None)
+                need_new = (
+                    existing is None
+                    or existing.fast_mode != getattr(self.st, 'skin_unlock_fast', False)
+                    or existing.emoji_unlock != getattr(self.st, 'enable_emoji_unlock', False)
+                )
+                if need_new:
+                    existing = SkinUnlock(
+                        fast_mode=getattr(self.st, 'skin_unlock_fast', False),
+                        emoji_unlock=getattr(self.st, 'enable_emoji_unlock', False))
+                addon.skin_unlock = existing
+                addon.skin_unlock_enabled = True
+                addon.static_cache_enabled = getattr(self.st, 'static_cache_enabled', True)
+                LOGGER.warning('SKIN UNLOCK ENABLED (fast=%s, emoji=%s): local visual only, ban risk!',
+                               existing.fast_mode, existing.emoji_unlock)
+            except Exception as e:
+                LOGGER.warning('Skin unlock init failed: %s', e)
+        else:
+            addon.skin_unlock_enabled = False
+
     def _create_bot(self):
         """ create Bot object based on settings"""
+        # 设置变更（含全解锁开关）会触发 bot 重建，这里同步刷新解锁器
+        self._apply_skin_unlock_setting()
         try:            
             self.is_loading_bot = True
             self.bot = None
@@ -722,13 +737,15 @@ class BotManager:
             with self._snapshot_lock:
                 self._state_snapshot = snap
             return
+        # riichi/libriichi3p 的 mjai.Bot 是 C 扩展对象，未必暴露 .state
         try:
-            st = mjai_bot.state          # 只在 bot 线程访问
-            snap['tehai'] = list(getattr(st, 'tehai', []))
-            snap['at_furiten'] = bool(getattr(st, 'at_furiten', False))
-            snap['self_riichi_accepted'] = bool(getattr(st, 'self_riichi_accepted', False))
-        except Exception as e:
-            LOGGER.debug('state snapshot read failed: %s', e)
+            st = getattr(mjai_bot, 'state', None)
+            if st is not None:
+                snap['tehai'] = list(getattr(st, 'tehai', []))
+                snap['at_furiten'] = bool(getattr(st, 'at_furiten', False))
+                snap['self_riichi_accepted'] = bool(getattr(st, 'self_riichi_accepted', False))
+        except Exception:
+            pass
         with self._snapshot_lock:
             self._state_snapshot = snap
 
@@ -905,8 +922,10 @@ class BotManager:
                     lines.append(f"🧠 模型置信 {top[1]*100:.0f}% ({top[0]})")
                 board = self._build_board_view()
                 # 蒙特卡洛较贵，按局面签名缓存，避免每帧重复计算
+                # player_scores 是 GameState 的属性，不是 KyokuState 的
+                scores = getattr(gs, 'player_scores', None) or []
                 sig = (
-                    tuple(hand34), tuple(ks.player_scores or []),
+                    tuple(hand34), tuple(scores),
                     ks.kyoku, ks.honba, ks.turn, tuple(ks.player_reach),
                     discard, getattr(self.st, 'hud_show_winrate', True),
                 )

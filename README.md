@@ -9,22 +9,28 @@
 
 ## 快速开始
 
+> **重要：模型权重（`models/*.onnx`、`*.pth`）未入库**（gitignore）。
+> 全新 clone 后第一次运行**能启动程序界面，但 AI 推荐/自动打不可用**，除非：
+> 1) 把已导出的 `mortal_official.onnx` / `mortal_sanma.onnx` 放进 `models/`；或
+> 2) 有 `mortal_official.pth` 时同意 bootstrap 自动下载 torch+onnx 并导出（约 1.2GB）。
+> 模型文件请从项目发布页/作者处获取。
+
+**最简单：双击 `一键运行.bat`（Windows）**，首次运行会自动完成：
+- 探测本机 Python 3.12 并新建 `.venv`（或从别的机器拷来的便携包自动修复 `pyvenv.cfg` 路径）
+- 删除残留的 `distutils-precedence.pth`（消除 `_distutils_hack` 报错）
+- 安装 `requirements.txt` 依赖
+- 从 `settings.template.json` 生成 `settings.json`（不覆盖已有配置）
+- 检测 ONNX 模型：缺失时给出明确提示；仅有 `.pth` 时询问是否下载 torch+onnx 并导出（需用户确认，体积巨大）
+- 设置 `PLAYWRIGHT_BROWSERS_PATH=0`，用系统 Edge/Chrome 免下载浏览器内核
+
+MITM 根证书会在程序首次启动时**以当前用户权限**安装，无需管理员/UAC。
+若用户级安装失败，程序会提示手动执行 `certutil -user -addstore Root mitm_config\mitmproxy-ca-cert.cer`。
+
+手动方式（等价）：
 ```bash
-# 1) 建虚拟环境（Python 3.12）
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-
-# 2) 安装浏览器内核（若用系统 Edge/Chrome 可跳过）
-set PLAYWRIGHT_BROWSERS_PATH=0
-.venv\Scripts\python.exe -m playwright install chromium
-
-# 3) 启动
-.venv\Scripts\python.exe main.py
+python bootstrap.py        # 自举并直接启动 main.py
+python bootstrap.py --check # 只自检环境，不写文件
 ```
-
-首次启动会弹 UAC，需要管理员权限安装 MITM 根证书（一次性）。
-
----
 
 ## 目录结构
 

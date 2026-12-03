@@ -161,34 +161,38 @@ def is_certificate_installed(cert_file:str) -> tuple[bool, str]:
     """Check if the given certificate is installed in the system certificate store.
     Returns:
         (bool, str): True if the certificate is found in the system store, str is the stdout"""
-    # Get the hex serial number from the certificate file
     try:
         serial_number = get_cert_serial_number(cert_file)
-        
+        args = sub_run_args()
         if sys.platform == "win32":
-            # Use certutil to look up the certificate by its serial number in the Root store
-            cmd = ['certutil', '-store', 'Root', serial_number]
-            store_found_phrase = serial_number
+            # 同时检查 LocalMachine 和 CurrentUser 的 Root 存储。
+            # certutil 命中时也可能返回非零，且序列号输出为小写带前导零，
+            # 因此用规范化后的文本比较，而不是依赖返回码。
+            needle = serial_number.lower().lstrip('0')
+            combined = ''
+            for extra_args in (['-user'], []):
+                cmd = ['certutil'] + extra_args + ['-store', 'Root', serial_number]
+                result = subprocess.run(cmd, **args)    #pylint:disable=subprocess-run-check
+                output = result.stdout + result.stderr
+                combined += output
+                if needle in output.lower():
+                    return True, output
+            return False, combined
         elif sys.platform == "darwin":
-            # TODO test on MacOS
-            # Use security to find the certificate by its serial number in the System keychain
             cmd = ['security', 'find-certificate', '-c', serial_number, '/Library/Keychains/System.keychain']
             store_found_phrase = 'attributes:'
         else:   # unsupported platform
-            return False
-        args = sub_run_args()
+            return False, ''
         result = subprocess.run(cmd, **args)    #pylint:disable=subprocess-run-check
-        # Check if the command output indicates the certificate was found
         if result.returncode==0:
             if store_found_phrase in result.stdout or store_found_phrase.lower() in result.stdout:
                 return True, result.stdout + result.stderr
         return False, result.stdout + result.stderr
     except subprocess.SubprocessError as e:
-        # error occured while running the command    
         return False, str(e)
     except Exception as e:
         return False, str(e)
-    
+
 
 def install_root_cert(cert_file:str):
     """ Install Root certificate onto the system
@@ -197,17 +201,20 @@ def install_root_cert(cert_file:str):
     Returns:
         (bool, str): True if the certificate is installed successfully, str is the stdout
     """
-    # Install cert. If the cert exists, system will skip installation
+    # 优先装到当前用户存储（无需管理员）；失败再回退系统存储。
     if sys.platform == "win32":
-        print(f'"{cert_file}"')
-        full_command = ["certutil","-addstore","Root",cert_file]
-        # full_command = [
-        #     'powershell', '-Command', 
-        #     f"Start-Process 'certutil' -ArgumentList '-addstore', 'Root', '{cert_file}' -Wait -Verb 'RunAs';"
-        #     f"exit $LASTEXITCODE"
-        # ]
-        p=subprocess.run(full_command, **sub_run_args())
-        stdout, stderr = p.stdout, p.stderr        
+        attempts = [
+            ['certutil', '-user', '-addstore', 'Root', cert_file],
+            ['certutil', '-addstore', 'Root', cert_file],
+        ]
+        combined = ''
+        for cmd in attempts:
+            p = subprocess.run(cmd, **sub_run_args())    #pylint:disable=subprocess-run-check
+            text = f"{p.stdout}\n{p.stderr}"
+            combined += text
+            if p.returncode == 0:
+                return True, text
+        return False, combined
     elif sys.platform == "darwin":
         # TODO Test on MAC system
         cmd = ['sudo', 'security', 'add-trusted-cert', '-d', '-r', 'trustRoot', '-k', '/Library/Keychains/System.keychain', cert_file]
@@ -226,7 +233,7 @@ def install_root_cert(cert_file:str):
 
     
 def list_children(folder:str, full_path:bool=False, incl_file:bool=True, incl_dir:bool=False) -> list[pathlib.Path]:
-    """ return the list of children in the folder 
+    """Returns the list of child files/folders inside the folder.
     params:
         folder(str): name of the folder
         full_path(bool): True to return the full path, while False to return only the file name

@@ -359,10 +359,16 @@ class GameState:
         self.kyoku_state.kyoku = oya + 1
         self.kyoku_state.jikaze  = MJAI_WINDS[(self.seat - oya)]
         kyotaku = liqi_data_data['liqibang']
-        self.player_scores = liqi_data_data['scores']
-        if self.game_mode in [GameMode.MJ3P]:
-            self.player_scores = self.player_scores + [0]
-        tehais_mjai = [['?']*13 for _ in range(4)]
+        self.player_scores = list(liqi_data_data['scores'])
+        # 引擎对数组长度有硬要求：4P mjai 要 4 家分数/4 家手牌，
+        # 3P 引擎(libriichi3p)要求 scores/tehais 恰好 3 家。
+        if self.game_mode == GameMode.MJ4P:
+            if len(self.player_scores) == 3:
+                self.player_scores = self.player_scores + [0]
+            num_players = 4
+        else:
+            num_players = 3
+        tehais_mjai = [['?'] * 13 for _ in range(num_players)]
         my_tehai_ms = liqi_data_data['tiles']
         self.kyoku_state.my_tehai = [mj_helper.cvt_ms2mjai(tile) for tile in my_tehai_ms]
         self.kyoku_state.my_tehai = mj_helper.sort_mjai_tiles(self.kyoku_state.my_tehai)

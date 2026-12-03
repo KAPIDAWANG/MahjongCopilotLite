@@ -249,8 +249,8 @@ class WSDataInterceptor:
     def _remember_resource_url(self, url: str):
         """记住雀魂静态资源 URL（图片/贴图/模型清单），供下次启动时预热缓存。"""
         low = url.lower()
-        # 只收静态资源（贴图/字体/模型），跳过接口与证书
-        if not any(ext in low for ext in ('.png', '.jpg', '.webp', '.atlas', '.bin', '.mp4', '.svg')):
+        # 只收雀魂静态资源，跳过 Edge 自己的 Bing/遥测图片和接口请求
+        if not self._is_majsoul_static_resource(url):
             return
         if url in self.resource_urls:
             return
@@ -274,6 +274,19 @@ class WSDataInterceptor:
                                   '/character/', '/charactor/', '/skin/', '/effect/')):
             return True
         return False
+
+    @staticmethod
+    def _is_majsoul_host(url: str) -> bool:
+        """是否雀魂域名。MITM 会看到浏览器全部流量，缓存/预热必须限域名。"""
+        try:
+            host = (urlparse(url).hostname or '').lower()
+        except Exception:
+            return False
+        return any(host == d or host.endswith('.' + d) for d in utils.MAJSOUL_DOMAINS)
+
+    def _is_majsoul_static_resource(self, url: str) -> bool:
+        """同时满足：雀魂域名 + 静态资源。缓存与预热统一走这里。"""
+        return self._is_majsoul_host(url) and self._is_static_resource_url(url)
 
     @staticmethod
     def _cache_key(url: str) -> str:
@@ -305,7 +318,7 @@ class WSDataInterceptor:
             return
         try:
             url = flow.request.url
-            if not self._is_static_resource_url(url):
+            if not self._is_majsoul_static_resource(url):
                 return
             if flow.response is None or flow.response.status_code != 200:
                 return
@@ -328,7 +341,7 @@ class WSDataInterceptor:
             try:
                 self._remember_resource_url(flow.request.url)
                 # 静态资源命中磁盘缓存 → 直接返回，秒开
-                if self.static_cache_enabled and self._is_static_resource_url(flow.request.url):
+                if self.static_cache_enabled and self._is_majsoul_static_resource(flow.request.url):
                     if self._serve_from_cache(flow, flow.request.url):
                         return
             except Exception:
