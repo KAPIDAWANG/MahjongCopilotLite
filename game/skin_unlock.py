@@ -152,10 +152,11 @@ class SkinUnlock:
     # 主入口
     # ------------------------------------------------------------------
     def modify(self, content: bytes, from_client: bool,
-               res_type_map: dict) -> tuple[bytes, bool, bool]:
+               res_type_map: dict, flow_id=None) -> tuple[bytes, bool, bool]:
         """改一帧 WS 消息。
         returns: (new_content, modified, drop)
-        res_type_map: LiqiProto.res_type（msg_id -> (method, res_pb_class)），由调用方维护。
+        res_type_map: LiqiProto.res_type（(flow_id, msg_id) 或 msg_id -> (method, res_pb_class)），
+                      由调用方维护；flow_id 为 None 时兼容旧的纯 msg_id 键（供测试使用）。
         """
         if not content or not self.is_available():
             return content, False, False
@@ -164,11 +165,17 @@ class SkinUnlock:
             if msg_type == liqi.MsgType.NOTIFY:
                 return self._modify_notify(content)
             if from_client:
-                return self._modify_req(content, msg_type, res_type_map)
-            return self._modify_res(content, msg_type, res_type_map)
+                return self._modify_req(content, msg_type, res_type_map, flow_id=flow_id)
+            return self._modify_res(content, msg_type, res_type_map, flow_id=flow_id)
         except Exception as e:
             LOGGER.debug('skin_unlock modify failed: %s', e)
             return content, False, False
+
+    @staticmethod
+    def _res_key(msg_id: int, flow_id=None):
+        """msg_id 每条 WS 流各自计数；生产路径用 (flow_id, msg_id) 键，
+        未传 flow_id 时回退纯 msg_id 键（兼容旧调用/测试）。"""
+        return (flow_id, msg_id) if flow_id is not None else msg_id
 
     # ------------------------------------------------------------------
     # NOTIFY（服务端主动推送）
@@ -206,7 +213,7 @@ class SkinUnlock:
     # ------------------------------------------------------------------
     # REQ（客户端请求）：拦截换装请求，伪装成 loginBeat
     # ------------------------------------------------------------------
-    def _modify_req(self, buf: bytes, msg_type, res_type_map: dict) -> tuple[bytes, bool, bool]:
+    def _modify_req(self, buf: bytes, msg_type, res_type_map: dict, flow_id=None) -> tuple[bytes, bool, bool]:
         msg_id = struct.unpack('<H', buf[1:3])[0]
         blocks = liqi.fromProtobuf(buf[3:])
         if len(blocks) < 2:
@@ -326,9 +333,9 @@ class SkinUnlock:
     # ------------------------------------------------------------------
     # RES（服务端响应）
     # ------------------------------------------------------------------
-    def _modify_res(self, buf: bytes, msg_type, res_type_map: dict) -> tuple[bytes, bool, bool]:
+    def _modify_res(self, buf: bytes, msg_type, res_type_map: dict, flow_id=None) -> tuple[bytes, bool, bool]:
         msg_id = struct.unpack('<H', buf[1:3])[0]
-        info = res_type_map.get(msg_id)
+        info = res_type_map.get(self._res_key(msg_id, flow_id))
         if not info or not info[0]:
             return buf, False, False
         method, res_cls = info

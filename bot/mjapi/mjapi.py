@@ -92,8 +92,13 @@ class MjapiClient:
         """Register a new user with a name."""
         path = '/user/register'
         data = {'name': name}
-        res_json = self.post_req(path, json=data)
-        return res_json
+        try:
+            return self.post_req(path, json=data)
+        except RuntimeError as e:
+            if '404' not in str(e) and '405' not in str(e):
+                raise
+            # 有些 MJAPI 服务把 /user/register 暴露为 GET。
+            return self.get_req(path)
 
     def login(self, name, secret):
         """Login with name and secret. save token if success. otherwise raise error """
@@ -127,7 +132,7 @@ class MjapiClient:
     def get_usage(self) -> int:
         """Get mjai query usage."""
         path = '/mjai/usage'
-        res_json = self.get_req(path, None)
+        res_json = self.get_req(path)
         return res_json['used']
 
     def get_limit(self):
@@ -167,7 +172,9 @@ class MjapiClient:
                     # assume seq is correct
                     return response_json['act']
             elif 'error' in response_json:
-                return response_json
+                # 不能把错误载荷当正常 reaction 返回：调用方会直接 reaction['type']
+                # 触发 KeyError，重试逻辑也永远不会触发。
+                raise ValueError(f"status code {response.status_code}; {response_json['error']}")
             else:
                 raise ValueError(f"status code {response.status_code}; {response.text}")
         elif response.status_code != 200:

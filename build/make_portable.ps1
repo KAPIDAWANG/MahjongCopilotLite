@@ -1,4 +1,4 @@
-﻿# 生成轻量便携包（MahjongCopilotLite）
+# 生成轻量便携包（MahjongCopilotLite）
 #
 # 产出: build\dist\MahjongCopilotLite_portable.zip
 # 策略: 源码 + 裁剪后的 .venv（无 torch / onnx / Chromium）+ 双模型（4麻3麻 ONNX）+ 3麻 pyd
@@ -148,7 +148,7 @@ if ($forbidden) {
     Warn ("FORBIDDEN ({0}): {1}" -f $forbidden.Count, $sample)
 } else { Ok "no torch/onnx/sympy/networkx/Chromium/.pth" }
 
-$bad = $names | Where-Object { $_ -match '^(log|replays|browser_data|mitm_config)/' }
+$bad = $names | Where-Object { $_ -match '^(log|replays|browser_data|mitm_config)[\\/]' }
 if ($bad) { Warn "SENSITIVE: $($bad -join ', ')" } else { Ok "no sensitive data" }
 
 Write-Host ""

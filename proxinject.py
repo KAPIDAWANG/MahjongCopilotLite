@@ -5,6 +5,7 @@ import subprocess
 import pathlib
 import time
 import sys
+from common import utils
 from common.utils import Folder, sub_run_args
 from common.log_helper import LOGGER
 
@@ -61,7 +62,7 @@ class ProxyInjector:
         try:            
             proxy = f'{self.proxy_ip}:{self.proxy_port}'
             LOGGER.info("Start injecting, process=%s, proxy(socks5)=%s", self.p_name, proxy)
-            pi_path = pathlib.Path(Folder.PROXINJECT) / 'proxinjector-cli.exe'
+            pi_path = pathlib.Path(utils.sub_file(Folder.PROXINJECT, 'proxinjector-cli.exe'))
             if not pi_path.is_file():
                 raise FileNotFoundError(f"Not found: {pi_path}")
             

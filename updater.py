@@ -67,7 +67,7 @@ class Updater:
             LOGGER.info("Loading help html from %s", url)
             html_text = self.get_html(url)
             if html_text is None:
-                self.help_html = f"""Error loading <a href="{url}">{url}help</a><br>{self.help_exception}"""
+                self.help_html = f"""Error loading <a href="{url}">{url}</a><br>{self.help_exception}"""
                 LOGGER.warning(self.help_html)
             else:
                 self.help_html = html_text
@@ -139,17 +139,20 @@ class Updater:
         
     
     def is_webversion_newer(self) -> bool:
-        """ check if web version is newer than local version"""        
+        """ check if web version is newer than local version"""
+        def ver_tuple(s):
+            try:
+                return tuple(int(p) for p in (s or '').split('.'))
+            except (ValueError, AttributeError):
+                return (0,)
         try:
-            if self.web_version:
-                # convert a.b.c to 000a000b000c and compare
-                local_v_int = int(''.join(f"{part:0>4}" for part in self.local_version.split(".")))
-                web_v_int = int(''.join(f"{part:0>4}" for part in self.web_version.split(".")))
-                if web_v_int > local_v_int:
-                    return True
+            local_v = ver_tuple(self.local_version)
+            web_v = ver_tuple(self.web_version)
+            return web_v > local_v
         except: #pylint:disable=bare-except
             return False
-        
+
+
         
     def download_file(self, fname:str) -> str:
         """ download file and update progress (blocking)
@@ -280,19 +283,25 @@ class Updater:
             exec_name = os.path.basename(exec_path)
             root_folder = str(utils.sub_folder("."))
             update_folder = str(utils.sub_folder(Folder.TEMP)/Folder.UPDATE)
+            # 只结束自己（按 PID），绝不 taskkill /IM 同名进程——那会误杀用户开的
+            # 其他 python.exe / 程序实例；重启用绝对路径 + 工作目录。
+            restart_cmd = (f'start "" "{exec_path}"'
+                           if getattr(sys, 'frozen', False)
+                           else f'start "" "{exec_path}" "{root_folder}/main.py"')
             cmd = f"""
             @echo off
             echo Updating {exec_name} ...
             timeout /t 3 /nobreak
-            echo Killing process {exec_name}...
-            taskkill /IM "{exec_name}" /F
+            echo Killing process {os.getpid()}...
+            taskkill /PID {os.getpid()} /F
             timeout /t 3 /nobreak
             echo copying new file...
+            cd /d "{root_folder}"
             set "sourceDir={update_folder}\\*"
             set "destDir={root_folder}"
             xcopy "%sourceDir%" "%destDir%" /s /e /y
-            echo Update completed. Restarting {exec_name}...            
-            start "" "{exec_name}"
+            echo Update completed. Restarting {exec_name}...
+            {restart_cmd}
             timeout /t 5 /nobreak
             """
             # save it to a batchfile

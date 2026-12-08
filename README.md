@@ -15,13 +15,19 @@
 > 2) 有 `mortal_official.pth` 时同意 bootstrap 自动下载 torch+onnx 并导出（约 1.2GB）。
 > 模型文件请从项目发布页/作者处获取。
 
-**最简单：双击 `一键运行.bat`（Windows）**，首次运行会自动完成：
-- 探测本机 Python 3.12 并新建 `.venv`（或从别的机器拷来的便携包自动修复 `pyvenv.cfg` 路径）
+**最简单：双击 `一键运行.bat`（Windows）—— 零前置，无需手动装任何东西。**
+
+只要能联网，首次运行会自动完成（约 3-10 分钟，取决于网速）：
+- **自动探测本机 Python 3.12；若没有，自动通过 winget / 官网安装包静默安装**（仅当前用户，无需管理员）
+- 新建 `.venv`（或从别的机器拷来的便携包自动修复 `pyvenv.cfg` 路径）
 - 删除残留的 `distutils-precedence.pth`（消除 `_distutils_hack` 报错）
 - 安装 `requirements.txt` 依赖
 - 从 `settings.template.json` 生成 `settings.json`（不覆盖已有配置）
 - 检测 ONNX 模型：缺失时给出明确提示；仅有 `.pth` 时询问是否下载 torch+onnx 并导出（需用户确认，体积巨大）
 - 设置 `PLAYWRIGHT_BROWSERS_PATH=0`，用系统 Edge/Chrome 免下载浏览器内核
+
+> 也就是说：别人从 git 上 clone / 下载本项目后，**双击 `一键运行.bat` 即可运行**，不需要预先安装 Python 或手动配置环境。
+> 前提仅有：Windows 10/11 + 能联网（首次装 Python 和依赖）+ 已装 Microsoft Edge（Win10/11 一般自带）或 Chrome。
 
 MITM 根证书会在程序首次启动时**以当前用户权限**安装，无需管理员/UAC。
 若用户级安装失败，程序会提示手动执行 `certutil -user -addstore Root mitm_config\mitmproxy-ca-cert.cer`。

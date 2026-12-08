@@ -59,3 +59,38 @@ def test_ensure_cert_creates_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(B, 'ROOT', tmp_path)
     B.ensure_cert(Path('unused'))
     assert (tmp_path / 'mitm_config').is_dir()
+
+
+def test_setup_only_does_not_launch_main(monkeypatch):
+    """--setup-only 只准备环境，不应启动 main.py（启动器负责启动，避免重复启动）。"""
+    monkeypatch.setattr(B, 'find_python312', lambda: 'python')
+    monkeypatch.setattr(B, 'ensure_venv', lambda py: Path('unused'))
+    monkeypatch.setattr(B, 'ensure_deps', lambda venv: None)
+    monkeypatch.setattr(B, 'ensure_settings', lambda: None)
+    monkeypatch.setattr(B, 'ensure_models', lambda venv: None)
+    monkeypatch.setattr(B, 'ensure_cert', lambda venv: None)
+    monkeypatch.setattr(B.sys, 'argv', ['bootstrap.py', '--setup-only'])
+    called = []
+    monkeypatch.setattr(B, '_run', lambda *a, **kw: called.append(a) or type('P', (), {'returncode': 0})())
+    assert B.main() == 0
+    assert called == [], "--setup-only 不应调用 _run 启动任何子进程"
+
+
+def test_find_python312_checks_plain_python(monkeypatch):
+    """python3.12 / python3 / python 应被正常探测（不是仅 py 启动器）。"""
+    calls = []
+    def fake_run(cmd, *a, **kw):
+        calls.append(cmd)
+        if isinstance(cmd, list) and cmd[0] == 'python3.12':
+            return type('P', (), {'returncode': 0, 'stdout': '3.12'})()
+        return type('P', (), {'returncode': 1, 'stdout': ''})()
+    monkeypatch.setattr(B.subprocess, 'run', fake_run)
+    # 禁用注册表/环境变量候选，确保只有末尾的启动器候选参与
+    monkeypatch.delenv('PYTHON', raising=False)
+    monkeypatch.delenv('PYTHON312', raising=False)
+    if hasattr(B, 'winreg'):
+        monkeypatch.setattr(B, 'winreg', None, raising=False)
+    monkeypatch.setattr(B.os, 'name', 'posix')
+    assert B.find_python312() == 'python3.12'
+    assert any(isinstance(c, list) and c[0] == 'python3.12' for c in calls)
+

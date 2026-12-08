@@ -109,7 +109,8 @@ class WSDataInterceptor:
         # 全解锁改包（默认关闭，需显式开启；仅本地视觉、可能封号）
         self.skin_unlock = None          # SkinUnlock 实例，由 bot_manager 按需注入
         self.skin_unlock_enabled = False
-        # liqi 解析器：维护 msg_id -> (method, res_cls) 映射，改 RES 需要它
+        # liqi 解析器：维护 (flow_id, msg_id) -> (method, res_cls) 映射，改 RES 需要它。
+        # msg_id 是每条 WS 流各自计数的 2 字节编号，跨 flow 会重复，必须带 flow_id。
         # 与 bot_manager 的解析器分开，避免共享状态被并发破坏。
         try:
             import liqi as _liqi
@@ -157,11 +158,11 @@ class WSDataInterceptor:
                         from liqi_proto import liqi_pb2 as _pb
                         res_cls = getattr(_pb, domain['responseType'])
                         msg_id = struct.unpack('<H', content[1:3])[0]
-                        self._liqi_proto.res_type[msg_id] = (method, res_cls)
+                        self._liqi_proto.res_type[(msg.flow_id, msg_id)] = (method, res_cls)
                     except Exception:
                         pass
             new_content, modified, drop = self.skin_unlock.modify(
-                content, msg.from_client, self._liqi_proto.res_type)
+                content, msg.from_client, self._liqi_proto.res_type, flow_id=msg.flow_id)
             if drop:
                 msg.drop()
             elif modified:

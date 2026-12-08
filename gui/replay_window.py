@@ -85,9 +85,16 @@ class ReplayWindow(tk.Toplevel):
         """在文件管理器中打开牌谱目录。"""
         try:
             import os
+            import subprocess
+            import sys
             folder = ReplayRecorder().folder
             os.makedirs(folder, exist_ok=True)
-            os.startfile(folder)
+            if os.name == 'nt':
+                os.startfile(folder)
+            elif sys.platform == 'darwin':
+                subprocess.run(['open', folder], check=False)
+            else:
+                subprocess.run(['xdg-open', folder], check=False)
         except Exception as e:
             LOGGER.warning('Open replay folder failed: %s', e)
             messagebox.showerror('⚠', str(e), parent=self)

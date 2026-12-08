@@ -149,7 +149,12 @@ class LiqiProto:
             dict_obj = MessageToDict(proto_obj, including_default_value_fields=True)
             if 'data' in dict_obj:
                 B = base64.b64decode(dict_obj['data'])
-                action_proto_obj = getattr(pb, dict_obj['name']).FromString(decode(B))
+                try:
+                    action_proto_obj = getattr(pb, dict_obj['name']).FromString(decode(B))
+                except AttributeError:
+                    # 新客户端可能引入捆绑 proto 里没有的 action，跳过而不是抛
+                    # AttributeError（异常会被 bot_manager 吞掉并导致状态失步）。
+                    return None
                 action_dict_obj = MessageToDict(action_proto_obj, including_default_value_fields=True)
                 dict_obj['data'] = action_dict_obj
             msg_id = -1
@@ -236,7 +241,7 @@ class LiqiProto:
         msg_block[0]['data'] = data['method'].encode()
         msg_block[1]['data'] = message.SerializeToString()
         if msg_id == -1:
-            compose_id = (self.msg_id-8)%256
+            compose_id = (self.msg_id-8)%65536  # msg_id 是 uint16，不能用 8 位模
         else:
             compose_id = msg_id
         if data['type'] == MsgType.REQ:

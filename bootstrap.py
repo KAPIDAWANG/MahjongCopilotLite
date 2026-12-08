@@ -90,18 +90,18 @@ def find_python312() -> str | None:
         if not cand or cand in seen:
             continue
         seen.add(cand)
-        # Windows 的 py 启动器需要 -3.12 参数
-        if cand.lower() in ("py", "python3.12", "python3", "python"):
-            args = [cand, "-3.12", "-c", "import sys;print('%d.%d' % sys.version_info[:2])"]                 if cand == "py" else None
-            if args:
-                try:
-                    p = subprocess.run(args, capture_output=True, text=True, timeout=15)
-                    if p.returncode == 0 and p.stdout.strip() == "3.12":
-                        info(f"探测到 Python 3.12: py -3.12")
-                        return cand
-                except Exception:
-                    pass
-                continue
+        # Windows 的 py 启动器需要 -3.12 参数；python3.12 等直接调用即可
+        if cand.lower() == "py":
+            try:
+                p = subprocess.run(
+                    [cand, "-3.12", "-c", "import sys;print('%d.%d' % sys.version_info[:2])"],
+                    capture_output=True, text=True, timeout=15)
+                if p.returncode == 0 and p.stdout.strip() == "3.12":
+                    info("探测到 Python 3.12: py -3.12")
+                    return cand
+            except Exception:
+                pass
+            continue
         ver = _python_version(cand)
         if ver == "3.12":
             info(f"探测到 Python 3.12: {cand}")
@@ -149,21 +149,33 @@ def ensure_venv(py312: str) -> Path:
     cfg = _read_cfg()
     home = cfg.get("home", "")
     # 判据：home 不存在 或 home 里的 python 不存在
-    home_ok = bool(home) and Path(home).exists() and (Path(home) / "python.exe").exists()
+    home_ok = bool(home) and Path(home).exists() and (Path(home) / VENV_PY.name).exists()
     if VENV.exists() and home_ok:
         warn(f"虚拟环境存在但无法运行: {VENV_PY}，尝试重建")
         shutil.rmtree(VENV, ignore_errors=True)
 
     if not VENV.exists():
         info(f"创建虚拟环境: {VENV}")
-        p = _run([py312, "-m", "venv", str(VENV)])
+        # py 启动器必须显式 -3.12，否则建出的是默认版本的 venv
+        venv_cmd = ([py312, "-3.12"] if py312 == "py" else [py312]) + ["-m", "venv", str(VENV)]
+        p = _run(venv_cmd)
         if p.returncode != 0:
             raise RuntimeError("创建虚拟环境失败")
     else:
-        # 便携副本：pyvenv.cfg 指向旧机器 → 重写 home/executable
+        # 便携副本：pyvenv.cfg 指向旧机器 → 重写 home/executable。
+        # py312 可能是 'py' 启动器（没有 resolve()），必须问解释器拿真实路径。
         info("修复从其它机器拷贝的 pyvenv.cfg 路径")
-        cfg["home"] = str(Path(py312).resolve().parent)
-        cfg["executable"] = str(Path(py312).resolve())
+        real_exe = py312
+        if py312 in ('py', 'python3', 'python'):
+            probe = subprocess.run(
+                [py312, '-3.12', '-c', 'import sys;print(sys.executable)']
+                if py312 == 'py' else [py312, '-c', 'import sys;print(sys.executable)'],
+                capture_output=True, text=True)
+            if probe.returncode == 0 and probe.stdout.strip():
+                real_exe = probe.stdout.strip()
+        real_path = Path(real_exe).resolve()
+        cfg["home"] = str(real_path.parent)
+        cfg["executable"] = str(real_path)
         cfg["version"] = cfg.get("version", "3.12.10")
         _write_cfg(cfg)
 
@@ -230,7 +242,13 @@ def ensure_models(venv_py: Path) -> None:
         if pth.exists():
             # 有 .pth 但缺 .onnx：需要 torch/onnx 导出环境（requirements.txt 不含它们，体积巨大）
             warn(f"发现 {pth.name} 但缺 {onnx.name}，自动导出需额外安装 torch + onnx")
-            answer = input(f"是否现在尝试导出 {onnx.name}？[y/N]: ").strip().lower()
+            # 无 TTY（被脚本/一键运行调用）时 input() 会抛 EOFError，
+            # 直接跳过导出而不是中断整个自举。
+            if sys.stdin.isatty():
+                answer = input(f"是否现在尝试导出 {onnx.name}？[y/N]: ").strip().lower()
+            else:
+                warn("当前无交互式终端，跳过自动导出；可稍后手动运行 scripts/export_onnx.py")
+                answer = 'n'
             if answer == 'y':
                 if not script.exists():
                     warn(f"找不到导出脚本: {script}")
@@ -275,7 +293,9 @@ def check_only() -> None:
 
 
 def main() -> int:
-    check = "--check" in sys.argv[1:]
+    args = sys.argv[1:]
+    check = "--check" in args
+    setup_only = "--setup-only" in args
     if check:
         check_only()
         return 0
@@ -289,6 +309,9 @@ def main() -> int:
         ensure_settings()
         ensure_models(venv_py)
         ensure_cert(venv_py)
+        if setup_only:
+            info("自举完成（仅环境准备，由启动器负责启动主程序）")
+            return 0
         info("自举完成，启动主程序 ...")
         # 使用系统 Edge/Chrome，免下载 Chromium
         os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "0")

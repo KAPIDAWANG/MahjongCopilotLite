@@ -135,15 +135,17 @@ def wait_for_file(file:str, timeout:int=5) -> bool:
 
 def sub_run_args() -> dict:
     """ return **args for subprocess.run"""
-    startup_info = subprocess.STARTUPINFO()
-    startup_info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startup_info.wShowWindow = subprocess.SW_HIDE
     args = {
-        'capture_output':True, 
+        'capture_output':True,
         'text': True,
         'check': False,
-        'shell': True,
-        'startupinfo': startup_info}
+        'shell': True}
+    if sys.platform == "win32":
+        # STARTUPINFO/SW_HIDE 只在 Windows 存在；Linux/macOS 上引用会 AttributeError。
+        startup_info = subprocess.STARTUPINFO()
+        startup_info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup_info.wShowWindow = subprocess.SW_HIDE
+        args['startupinfo'] = startup_info
     return args
 
 

@@ -50,7 +50,7 @@ class VisionLauncher:
         # 优先 Vision 自带 venv，其次本项目 venv，最后系统 python
         candidates = [
             self.root / '.venv' / 'Scripts' / 'python.exe',
-            _project_root() / '.venv-test' / 'Scripts' / 'python.exe',
+            _project_root() / '.venv' / 'Scripts' / 'python.exe',
         ]
         for c in candidates:
             if c.is_file():

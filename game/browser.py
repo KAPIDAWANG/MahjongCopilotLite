@@ -372,8 +372,7 @@ class GameBrowser:
         if self.page:
             if self._page_title:
                 return True
-        else:
-            return False
+        return False
 
     def prewarm_resources(self, urls: list):
         """Queue action: 用隐藏 iframe 预取上次记录的雀魂静态资源，焐热浏览器缓存。
@@ -511,6 +510,10 @@ class GameBrowser:
             self._last_guide = None
             self._last_analysis = None
             self._last_alert_text = None
+            # 重启 overlay 时必须清掉威胁/详情的去重键，否则相同数据会命中
+            # 去重而跳过绘制，新 canvas 上的雷达/徽章/详情浮层永远空白。
+            self._last_threats = None
+            self._last_detail_lines = None
         self._action_queue.put(self._action_start_overlay)
 
     def stop_overlay(self):
@@ -776,6 +779,16 @@ class GameBrowser:
             document.body.appendChild(panel);
 
             // 拖动把手（小圆点）：拖各面板时回报偏移。canvas 本体仍穿透，不影响打牌。
+            // 先清理上一轮残留的把手和 window 监听器，避免 start/stop 多次后
+            // 旧闭包叠加争抢写入 HUD 位置（历史泄漏 bug）。
+            window.__mj_remove_grip_handlers && window.__mj_remove_grip_handlers();
+            document.querySelectorAll('[id^="__hud_grip_"]').forEach((el) => el.remove());
+            const gripHandlers = [];
+            window.__mj_remove_grip_handlers = () => {{
+              gripHandlers.forEach(([ev, fn]) => window.removeEventListener(ev, fn));
+              gripHandlers.length = 0;
+              window.__mj_remove_grip_handlers = null;
+            }};
             const savedPos = {__import__('json').dumps(getattr(self.st, 'hud_panel_positions', {}) or {}, ensure_ascii=False)};
             const panels = [['guide', 0.755, 0.06], ['radar', 0.02, 0.02], ['badges', 0.97, 0.35]];
             panels.forEach((p) => {{
@@ -794,16 +807,19 @@ class GameBrowser:
               g.onmousedown = (e) => {{ dragging=true; sx=e.clientX; sy=e.clientY;
                 const r=g.getBoundingClientRect(); ox=r.left; oy=r.top;
                 g.style.cursor='grabbing'; e.preventDefault(); e.stopPropagation(); }};
-              window.addEventListener('mousemove', (e) => {{
+              const onMove = (e) => {{
                 if(!dragging) return;
                 const nx = ox + (e.clientX - sx), ny = oy + (e.clientY - sy);
                 g.style.left = nx + 'px'; g.style.top = ny + 'px';
-              }});
-              window.addEventListener('mouseup', (e) => {{
+              }};
+              const onUp = (e) => {{
                 if(!dragging) return; dragging=false; g.style.cursor='grab';
                 const r=g.getBoundingClientRect();
                 window.__mj_save_hud_pos && window.__mj_save_hud_pos(p[0], Math.round(r.left), Math.round(r.top));
-              }});
+              }};
+              gripHandlers.push(['mousemove', onMove], ['mouseup', onUp]);
+              window.addEventListener('mousemove', onMove);
+              window.addEventListener('mouseup', onUp);
               document.body.appendChild(g);
             }});
             }})()"""
@@ -821,6 +837,9 @@ class GameBrowser:
             if (btn) {{ btn.remove(); }}
             const panel = document.getElementById('{self._detail_panel_id}');
             if (panel) {{ panel.remove(); }}
+            // 一并移除拖动把手与 window 鼠标监听器，防止泄漏/位置争抢。
+            window.__mj_remove_grip_handlers && window.__mj_remove_grip_handlers();
+            document.querySelectorAll('[id^="__hud_grip_"]').forEach((el) => el.remove());
             }})()"""
         self.page.evaluate(js_code)
         self._canvas_id = None
@@ -832,6 +851,8 @@ class GameBrowser:
             self._last_guide = None
             self._last_analysis = None
             self._last_alert_text = None
+            self._last_threats = None
+            self._last_detail_lines = None
 
     def _overlay_text_params(self):
         font_size = int(self.height/45)  # e.g., 22

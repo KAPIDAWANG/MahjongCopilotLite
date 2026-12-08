@@ -173,7 +173,8 @@ def test_settings_model_backend_default():
     import common.settings as S
     import inspect
     src = inspect.getsource(S.Settings.__init__)
-    assert '"model_backend", "torch"' in src
+    # 轻量包默认走 ONNX（无需 torch），torch 只是备用后端。
+    assert '"model_backend", "onnx"' in src
 
 
 def test_valid_model_backend():

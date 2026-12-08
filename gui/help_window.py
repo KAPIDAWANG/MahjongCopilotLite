@@ -106,7 +106,6 @@ class HelpWindow(tk.Toplevel):
                     state=tk.NORMAL,
                     command=self._download_update
                     )
-                self.update_cmd = self.updater.prepare_update
             case UpdateStatus.DOWNLOADING:
                 self.update_str_var.set(lan.DOWNLOADING + f"  {self.updater.dl_progress}")
             case UpdateStatus.UNZIPPING:

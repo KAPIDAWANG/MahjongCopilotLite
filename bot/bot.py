@@ -140,7 +140,7 @@ class BotMjai(Bot):
         reaction = json.loads(react_str)
         # Special treatment for self reach output msg
         # mjai only outputs dahai msg after the reach msg
-        if reaction['type'] == MjaiType.REACH and reaction['actor'] == self.seat:  # Self reach
+        if reaction and reaction.get('type') == MjaiType.REACH and reaction.get('actor') == self.seat:  # Self reach
             # Get the subsequent dahai message and append it as 'reach_dahai'.
             # Feeding the explicit reach msg to the real bot is irreversible (cannot
             # go back to unreach), so try to dry-run on a deep copy of the engine first.
@@ -159,6 +159,11 @@ class BotMjai(Bot):
                     LOGGER.warning("Cannot deepcopy mjai bot for reach dry-run (%s); "
                                    "falling back to cached reach_dahai", e)
                     self._reach_dahai_supported = False
+                else:
+                    # 深拷贝成功但引擎返回 None（不支持 reach_dahai）时也要走缓存回退，
+                    # 否则 REACH 消息会缺 reach_dahai，bot_manager 侧 KeyError。
+                    if reach_dahai is None:
+                        self._reach_dahai_supported = False
             if reach_dahai is None and not self._reach_dahai_supported:
                 if self._cached_reach_dahai is not None:
                     reach_dahai = self._cached_reach_dahai

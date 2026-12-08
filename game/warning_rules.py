@@ -36,6 +36,20 @@ def wind_of(abs_seat: int, oya: int) -> str:
     return SEAT_NAMES[(int(abs_seat) - int(oya)) % 4]
 
 
+# 役牌风位比较用：wind_of 返回中文标签，牌河/副露里的字牌用 mjai 字母。
+_WIND_TO_MJAI = {'东': 'E', '南': 'S', '西': 'W', '北': 'N'}
+
+
+def yakuhai_winds(board: 'BoardView', seat: int) -> set[str]:
+    """当前局面对某家而言真正算役牌的风牌（场风 + 自风，mjai 字母）。"""
+    winds = {'P', 'F', 'C'}  # 中/发/白恒为役牌
+    if board.oya is not None:
+        winds.add(_WIND_TO_MJAI.get(wind_of(board.oya, board.oya), ''))
+        winds.add(_WIND_TO_MJAI.get(wind_of(seat, board.oya), ''))
+    winds.discard('')
+    return winds
+
+
 def seat_label(board: 'BoardView', p: int) -> str:
     """预警文案里的席位标签：相对位置 + 风位，如『下家(南)』。"""
     rel = RELATIVE_NAMES.get(relative_seat(p, board.seat), '')
@@ -168,8 +182,8 @@ def infer_opponent(board: BoardView, seat: int) -> list[dict]:
                 'tiles': [f"{i}{suit}" for i in range(1, 10)],
             })
 
-    # 2) 役牌副露（碰中/发/白 或 场风/自风）——这里用字牌碰近似
-    yakuhai_honors = ('P', 'F', 'C', 'E', 'S', 'W', 'N')
+    # 2) 役牌副露（碰中/发/白 或 场风/自风）——风牌必须按本局庄家/座位判定
+    yakuhai_honors = yakuhai_winds(board, seat)
     pon_honors = [m['called'] for m in melds
                   if m.get('type') in ('pon', 'kakan', 'ankan')
                   and m.get('called') in yakuhai_honors]
@@ -286,8 +300,9 @@ def rule_yakuhai_pon(board: BoardView) -> Warning | None:
     for p in range(4):
         if p == board.seat:
             continue
+        yakuhai_honors = yakuhai_winds(board, p)
         for m in board.melds[p]:
-            if m.get('type') in ('pon', 'kakan', 'ankan') and m.get('called') in HONORS:
+            if m.get('type') in ('pon', 'kakan', 'ankan') and m.get('called') in yakuhai_honors:
                 return Warning(
                     'R3_yakuhai_pon', 'warn', p,
                     f"{seat_label(board, p)}碰了{m['called']}（役牌），有役",

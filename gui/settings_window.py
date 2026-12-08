@@ -594,6 +594,9 @@ class SettingsWindow(tk.Toplevel):
             self.gui_need_reload = True
         else:
             self.gui_need_reload = False
+        # 下拉选项文案随界面语言变化：保存时必须用"新语言"的选项列表反解，
+        # 否则切换语言后保存会把后端/HUD 等设置误判为默认值。
+        new_lan = LAN_OPTIONS.get(language_new, self.st.lan())
         
         # models
         model_type_new = self.model_type_var.get()
@@ -601,7 +604,7 @@ class SettingsWindow(tk.Toplevel):
         if model_device_new not in ('auto', 'cpu', 'cuda'):
             model_device_new = 'auto'
         _mb_keys2 = ('torch', 'onnx', 'auto')
-        _mb_opts2 = self.st.lan().MODEL_BACKEND_OPTIONS
+        _mb_opts2 = new_lan.MODEL_BACKEND_OPTIONS
         _mb_sel2 = self.model_backend_var.get()
         model_backend_new = (_mb_keys2[_mb_opts2.index(_mb_sel2)]
                              if _mb_sel2 in _mb_opts2 else 'torch')
@@ -623,7 +626,8 @@ class SettingsWindow(tk.Toplevel):
             self.st.mjapi_url != mjapi_url_new or
             self.st.mjapi_user != mjapi_user_new or
             self.st.mjapi_secret != mjapi_secret_new or 
-            self.st.mjapi_model_select != mjapi_model_select_new
+            self.st.mjapi_model_select != mjapi_model_select_new or
+            self.st.model_backend != model_backend_new
         ):
             self.model_updated = True
         
@@ -632,7 +636,7 @@ class SettingsWindow(tk.Toplevel):
             delay_lower_new = self.delay_random_lower_var.get()
             delay_upper_new = self.delay_random_upper_var.get()
         except Exception as _e:
-            messagebox.showerror("⚠", self.st.lan().RANDOM_DELAY_RANGE)
+            messagebox.showerror("⚠", new_lan.RANDOM_DELAY_RANGE)
             return
         delay_lower_new = max(0,delay_lower_new)
         delay_upper_new = max(delay_lower_new, delay_upper_new)
@@ -644,7 +648,7 @@ class SettingsWindow(tk.Toplevel):
         self.st.ms_url = ms_url_new
         self.st.enable_chrome_ext = self.enable_extension_var.get()
         _bc_keys = ('bundled', 'msedge', 'chrome', 'auto')
-        _bc_opts = self.st.lan().BROWSER_CHANNEL_OPTIONS
+        _bc_opts = new_lan.BROWSER_CHANNEL_OPTIONS
         _bc_sel = self.browser_channel_var.get()
         self.st.browser_channel = (_bc_keys[_bc_opts.index(_bc_sel)]
                                    if _bc_sel in _bc_opts else 'bundled')
@@ -681,9 +685,9 @@ class SettingsWindow(tk.Toplevel):
         self.st.delay_random_upper = delay_upper_new
         
         # HUD appearance
-        style_opts = self.st.lan().HUD_STYLE_OPTIONS
+        style_opts = new_lan.HUD_STYLE_OPTIONS
         new_style = HUD_STYLES[style_opts.index(self.hud_style_var.get())] if self.hud_style_var.get() in style_opts else self.st.hud_style
-        theme_opts = self.st.lan().HUD_THEME_OPTIONS
+        theme_opts = new_lan.HUD_THEME_OPTIONS
         new_theme = HUD_THEMES[theme_opts.index(self.hud_theme_var.get())] if self.hud_theme_var.get() in theme_opts else self.st.hud_theme
         self.st.hud_style = new_style
         self.st.hud_theme = new_theme
@@ -697,7 +701,7 @@ class SettingsWindow(tk.Toplevel):
         self.st.hud_show_suit_warning = self.hud_show_suit_var.get()
         self.st.hud_show_score = self.hud_show_score_var.get()
         self.st.hud_show_winrate = self.hud_show_winrate_var.get()
-        data_modes = self.st.lan().HUD_DATA_MODES
+        data_modes = new_lan.HUD_DATA_MODES
         self.st.hud_data_mode = ('realtime','replay','off')[data_modes.index(self.hud_data_mode_var.get())] if self.hud_data_mode_var.get() in data_modes else 'realtime'
         self.st.enable_replay = self.enable_replay_var.get()
         self.st.enable_warning_engine = self.enable_warning_var.get()
@@ -706,7 +710,7 @@ class SettingsWindow(tk.Toplevel):
         self.st.skin_unlock_prewarm = self.skin_unlock_prewarm_var.get()
         self.st.static_cache_enabled = self.static_cache_var.get()
         self.st.enable_emoji_unlock = self.enable_emoji_unlock_var.get()
-        wd_opts = self.st.lan().WARNING_DISPLAY_OPTIONS
+        wd_opts = new_lan.WARNING_DISPLAY_OPTIONS
         self.st.warning_display = (('radar','badges','both','off')[wd_opts.index(self.warning_display_var.get())]
                                    if self.warning_display_var.get() in wd_opts else 'radar')
 
@@ -735,8 +739,8 @@ class SettingsWindow(tk.Toplevel):
             for f in cache_dir.iterdir():
                 if f.is_file():
                     f.unlink(); n += 1
-            messagebox.showinfo(self.st.lan().SETTINGS,
-                                f"{self.st.lan().CLEAR_STATIC_CACHE}: {n}", parent=self)
+            messagebox.showinfo(new_lan.SETTINGS,
+                                f"{new_lan.CLEAR_STATIC_CACHE}: {n}", parent=self)
         except Exception as e:
             messagebox.showerror('⚠', str(e), parent=self)
 
@@ -744,8 +748,8 @@ class SettingsWindow(tk.Toplevel):
         """清空所有 HUD 面板拖动偏移，恢复默认位置。"""
         self.st.hud_panel_positions = {}
         self.st.save_json()
-        messagebox.showinfo(self.st.lan().SETTINGS,
-                            self.st.lan().RESET_HUD_POS + " OK", parent=self)
+        messagebox.showinfo(new_lan.SETTINGS,
+                            new_lan.RESET_HUD_POS + " OK", parent=self)
 
     def _on_cancel(self):
         LOGGER.info("Closing settings window without saving")

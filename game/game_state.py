@@ -85,11 +85,12 @@ class KyokuState:
         self.discard_order_by_player:list[list] = [[] for _ in range(4)]  # 每家牌河时序（早巡/晚巡判断）
         self.melds_by_player:list[list] = [[] for _ in range(4)]  # 每家副露: [{'type','tiles','called'}]
         self.discard_count:int = 0  # total discards this kyoku; used to derive turn number
+        self.num_players:int = 4    # 4P or 3P, set by ms_new_round(); used to derive turn number
 
     @property
     def turn(self) -> int:
-        """Approximate turn (巡) number: 1 turn ~ 4 discards in a 4-player game."""
-        return self.discard_count // 4 + 1
+        """Approximate turn (巡) number: 1 turn ~ num_players discards."""
+        return self.discard_count // self.num_players + 1
 
 class GameState:
     """ Stores Majsoul game state and processes inputs outputs to/from Bot"""
@@ -352,12 +353,12 @@ class GameState:
         liqi_data_data = liqi_data['data']
         self.kyoku_state.bakaze = MJAI_WINDS[liqi_data_data['chang']]
         dora_marker = mj_helper.cvt_ms2mjai(liqi_data_data['doras'][0])
-        self.kyoku_state.doras_ms = [dora_marker]
+        self.kyoku_state.doras_ms = list(liqi_data_data['doras'])  # 统一存 ms 原始牌，与宝牌事件一致
         self.kyoku_state.honba = liqi_data_data['ben']
         oya = liqi_data_data['ju']           # oya is also the seat id of East
         self.kyoku_state.oya = oya
         self.kyoku_state.kyoku = oya + 1
-        self.kyoku_state.jikaze  = MJAI_WINDS[(self.seat - oya)]
+        self.kyoku_state.jikaze  = MJAI_WINDS[(self.seat - oya) % 4]
         kyotaku = liqi_data_data['liqibang']
         self.player_scores = list(liqi_data_data['scores'])
         # 引擎对数组长度有硬要求：4P mjai 要 4 家分数/4 家手牌，
@@ -368,6 +369,7 @@ class GameState:
             num_players = 4
         else:
             num_players = 3
+        self.kyoku_state.num_players = num_players
         tehais_mjai = [['?'] * 13 for _ in range(num_players)]
         my_tehai_ms = liqi_data_data['tiles']
         self.kyoku_state.my_tehai = [mj_helper.cvt_ms2mjai(tile) for tile in my_tehai_ms]
@@ -577,7 +579,7 @@ class GameState:
                 case MSGangType.AnGang:
                     tile_mjai = mj_helper.cvt_ms2mjai(liqi_data_data['tiles'])
                     consumed_mjai = [tile_mjai.replace("r", "")]*4
-                    if tile_mjai[0] == '5' and tile_mjai[1] != 'z':
+                    if tile_mjai.endswith('r'):
                         consumed_mjai[0] += 'r'
                     
                     if actor == self.seat:      # update hand info. ankan is after tsumo, so there is tsumohai
@@ -597,7 +599,7 @@ class GameState:
                 case MSGangType.AddGang:
                     tile_mjai = mj_helper.cvt_ms2mjai(liqi_data_data['tiles'])
                     consumed_mjai = [tile_mjai.replace("r", "")] * 3
-                    if tile_mjai[0] == "5" and not tile_mjai.endswith("r"):
+                    if tile_mjai.endswith('r'):
                         consumed_mjai[0] = consumed_mjai[0] + "r"
                     
                     if actor == self.seat:      # update hand info. kakan is after tsumo, so there is tsumohai
@@ -643,7 +645,7 @@ class GameState:
             return self._react_all(liqi_data_data)
         
         # LiqiAction.Hule -> MJAI END_KYOKU
-        elif liqi_data_name in LiqiAction.Hule:
+        elif liqi_data_name == LiqiAction.Hule:
             return self.ms_end_kyoku()
 
         # LiqiAction.NoTile -> MJAI END_KYOKU
@@ -708,6 +710,9 @@ class GameState:
         """
         if data: 
             if 'operation' not in data or 'operationList' not in data['operation'] or len(data['operation']['operationList']) == 0:
+                # 无 operation 时提前 return 必须清空队列，否则积压消息会在
+                # 下一条可操作事件里被整批重放，造成局面乱序（历史 bug）。
+                self.mjai_pending_input_msgs = []
                 return None
         try:
             if len(self.mjai_pending_input_msgs) == 1:

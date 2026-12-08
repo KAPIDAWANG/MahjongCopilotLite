@@ -15,8 +15,9 @@ protobuf>=4.25,<5
 requests
 numpy
 pillow
---find-links https://github.com/shinkuan/Akagi/releases/expanded_assets/v0.1.1-libriichi
+--find-links https://github.com/shinkuan/Akagi/releases/download/v0.1.1-libriichi
 riichi>=0.1.1
+cryptography>=42,<42.1   # mitmproxy 10.2.4 需要；显式声明避免被其他包升级顶掉
 tkhtmlview
 
 # ONNX 推理（CPU）

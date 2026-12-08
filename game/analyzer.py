@@ -264,10 +264,12 @@ def score_estimate(hand34: list[int], waits: list[str], dora_indicators: list[st
     """
     roles = []
     tiles = [MJAI_TILES_34[i] for i in range(34) for _ in range(hand34[i])]
-    if all(t[0] in '2345678' for t in tiles if len(t) >= 2 and t[0].isdigit()):
+    honors = [t for t in tiles if t in ('E', 'S', 'W', 'N', 'P', 'F', 'C')]
+    nums = [t for t in tiles if len(t) >= 2 and t[0].isdigit()]
+    # all([]) 为 True：纯字牌手不能判为断幺九，也不能判为清一色。
+    if nums and not honors and all(t[0] in '2345678' for t in nums):
         roles.append('断幺九')
     suits = {t[-1] for t in tiles if t and t[-1] in 'mps'}
-    honors = [t for t in tiles if t in ('E', 'S', 'W', 'N', 'P', 'F', 'C')]
     if len(suits) == 1 and honors:
         roles.append('混一色')
     elif len(suits) == 1 and not honors:
