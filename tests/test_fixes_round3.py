@@ -58,14 +58,23 @@ def test_badge_positions_use_relative():
 
 
 # ---------- 快速模式 ----------
-def test_fast_mode_fewer_skins():
+def test_fast_mode_keeps_all_skins():
+    """快速模式也 must 下发全量皮肤（含限定/付费款）。
+
+    历史 bug：fast 模式只保留每角色默认皮肤（122 个），372 个变体被砍，
+    用户装扮界面看不到限定皮肤。真正的流量大头是 loading_image（在
+    _unlock_bag 里裁剪），皮肤 ID 列表裁掉省不了多少却牺牲了核心功能。
+    """
     full = SkinUnlock(fast_mode=False)
     fast = SkinUnlock(fast_mode=True)
     info_full = pb.ResFetchInfo(); info_fast = pb.ResFetchInfo()
     full._unlock_character_info(info_full.character_info)
     fast._unlock_character_info(info_fast.character_info)
     assert len(info_full.character_info.skins) >= 400
-    assert len(info_fast.character_info.skins) <= 122
+    # 快速模式现在同样下发全量皮肤，限定款不能丢
+    assert {int(x) for x in info_fast.character_info.skins} == \
+           {int(x) for x in info_full.character_info.skins}
+    assert 40011902 in {int(x) for x in info_fast.character_info.skins}
     assert len(info_full.character_info.characters) == len(info_fast.character_info.characters)
 
 

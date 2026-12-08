@@ -120,11 +120,18 @@ class WSDataInterceptor:
         self._skin_flow_ends = set()   # 已经因解锁重置过的 WS flow
         self.resource_urls: list[str] = []   # 见过的雀魂 CDN 静态资源 URL（供预热缓存）
         self._prewarm_file = utils.sub_file(Folder.BROWSER_DATA, 'prewarm_urls.json')
+        self._prewarm_new_count = 0  # 距上次落盘新增的 URL 数（脏标记计数）
         # 磁盘静态资源缓存（角色/皮肤/牌面）：首次下载后落盘，命中直接返回
         self.static_cache_dir = utils.sub_folder('static_cache')
         self.static_cache_enabled = True
         self.static_cache_hits = 0
         self.static_cache_misses = 0
+        # 后台落盘队列：把磁盘 I/O 移出 mitmproxy 的 asyncio 事件循环，
+        # 避免首次进游戏时数百次同步 write_bytes / json.dump 阻塞消息转发。
+        self._disk_queue: queue.Queue = queue.Queue()
+        self._disk_thread = threading.Thread(
+            name='StaticCacheWriter', target=self._disk_writer_loop, daemon=True)
+        self._disk_thread.start()
         try:
             if os.path.exists(self._prewarm_file):
                 with open(self._prewarm_file, encoding='utf-8') as f:
@@ -245,17 +252,53 @@ class WSDataInterceptor:
             except Exception:  # pylint: disable=broad-except
                 pass
 
+    def _flush_resource_urls(self):
+        """把尚未落盘的 URL 变更刷入后台写盘队列（不足 25 条也可落盘）。"""
+        if self._prewarm_new_count:
+            self._prewarm_new_count = 0
+            self._disk_queue.put(('urls', None, list(self.resource_urls)))
+
     def websocket_end(self, flow:HTTPFlow):
         """ ws flow end handler"""
         if self.allow_url(flow.request.pretty_url):
-            self.message_queue.put(WSMessage(flow.id, flow.timestamp_start, None, WsType.END))        
+            self.message_queue.put(WSMessage(flow.id, flow.timestamp_start, None, WsType.END))
+        # WS 流结束时刷一次 URL 索引，避免不足 25 条的新增随进程退出丢失
+        self._flush_resource_urls()
 
     def replace_next_msg(self):
         pass
     
+    def _disk_writer_loop(self):
+        """后台线程：串行处理磁盘写入，避免阻塞 mitmproxy 事件循环。
+
+        队列项：('cache', path, bytes) 或 ('urls', None, list)。
+        写失败全部静默，绝不影响转发。
+        """
+        while True:
+            item = self._disk_queue.get()
+            try:
+                kind, path, data = item
+                if kind == 'cache':
+                    try:
+                        with open(path, 'wb') as f:
+                            f.write(data)
+                    except Exception:
+                        pass
+                elif kind == 'urls':
+                    try:
+                        with open(self._prewarm_file, 'w', encoding='utf-8') as f:
+                            json.dump(data, f)
+                    except Exception:
+                        pass
+            finally:
+                self._disk_queue.task_done()
+
     def _remember_resource_url(self, url: str):
-        """记住雀魂静态资源 URL（图片/贴图/模型清单），供下次启动时预热缓存。"""
-        low = url.lower()
+        """记住雀魂静态资源 URL（图片/贴图/模型清单），供下次启动时预热缓存。
+
+        URL 索引改为"脏标记 + 批量快照"：仅在相对上次落盘有新增时才写盘，
+        且写入交给后台线程，消除每条 URL 一次同步 json.dump 的阻塞。
+        """
         # 只收雀魂静态资源，跳过 Edge 自己的 Bing/遥测图片和接口请求
         if not self._is_majsoul_static_resource(url):
             return
@@ -264,11 +307,12 @@ class WSDataInterceptor:
         self.resource_urls.append(url)
         if len(self.resource_urls) > 200:
             self.resource_urls = self.resource_urls[-200:]
-        try:
-            with open(self._prewarm_file, 'w', encoding='utf-8') as f:
-                json.dump(self.resource_urls, f)
-        except Exception:
-            pass
+        # 相对上次落盘新增满 25 条才批量写盘；用独立计数器而非列表长度差，
+        # 否则 resource_urls 达到 200 上限后长度差恒为 0，新增 URL 永不落盘。
+        self._prewarm_new_count += 1
+        if self._prewarm_new_count >= 25 or len(self.resource_urls) == 1:
+            self._prewarm_new_count = 0
+            self._disk_queue.put(('urls', None, list(self.resource_urls)))
 
     def _is_static_resource_url(self, url: str) -> bool:
         """判断是否为雀魂静态资源（图片/字体/贴图/模型/音频）。
@@ -337,7 +381,8 @@ class WSDataInterceptor:
             ctype = flow.response.headers.get('Content-Type', 'application/octet-stream')[:64]
             ctype_bytes = ctype.encode('utf-8')[:64].ljust(64, b' ')
             data = ctype_bytes + flow.response.content
-            path.write_bytes(data)
+            # 落盘交给后台线程，避免阻塞 asyncio 事件循环上的消息转发
+            self._disk_queue.put(('cache', path, data))
             self.static_cache_misses += 1
         except Exception:
             pass
@@ -476,6 +521,12 @@ class MitmController:
                 except Exception as e:
                     LOGGER.debug('mitm shutdown error: %s', e)
             thread.join(timeout=5)
+        # 优雅退出：刷落剩余 URL 并等后台写盘线程排空，避免丢缓存索引
+        try:
+            self.ws_data_addon._flush_resource_urls()
+            self.ws_data_addon._disk_queue.join()
+        except Exception:
+            pass
         self.mitm_thread = None
         self.dump_master = None
         self.proxy_str = None

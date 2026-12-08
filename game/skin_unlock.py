@@ -67,7 +67,9 @@ class SkinUnlock:
         self.bianjietishi = False
         self.account_id = None
         self.contract = b''   # 伪装请求需要；未收到登录前为空则不伪装
+        self._config_mtime = 0.0
         self._load_config()
+        self._config_mtime = self._config_file_mtime()
 
     def is_available(self) -> bool:
         return bool(self.max_data.get('character')) and hasattr(pb, 'ResFetchInfo')
@@ -75,6 +77,25 @@ class SkinUnlock:
     # ------------------------------------------------------------------
     # 配置持久化：选的角色/皮肤/称号关程序后保留
     # ------------------------------------------------------------------
+    def _config_file_mtime(self) -> float:
+        """配置文件最后修改时间（用于检测外部改动）。"""
+        try:
+            return Path(self.config_path).stat().st_mtime
+        except Exception:
+            return 0.0
+
+    def maybe_reload_config(self):
+        """若配置文件在外部被改动则重新加载（热生效，不必重启程序）。
+
+        典型场景：用户/脚本直接改了 skin_unlock_config.json 指定限定皮肤，
+        但程序还在用进程启动时读到的旧配置 —— 老版本必须重启才生效，
+        用户以为"皮肤没生效"。这里在每次改包前轻量比对 mtime，命中才重读。
+        """
+        mtime = self._config_file_mtime()
+        if mtime and mtime != self._config_mtime:
+            self._load_config()
+            self._config_mtime = mtime
+
     def _load_config(self):
         try:
             if not Path(self.config_path).exists():
@@ -145,6 +166,7 @@ class SkinUnlock:
             }
             with open(self.config_path, 'w', encoding='utf-8') as f:
                 json.dump(cfg, f, ensure_ascii=False)
+            self._config_mtime = self._config_file_mtime()
         except Exception as e:
             LOGGER.debug('skin unlock config save failed: %s', e)
 
@@ -160,6 +182,8 @@ class SkinUnlock:
         """
         if not content or not self.is_available():
             return content, False, False
+        # 配置文件若被外部改动，热重读（不必重启程序）
+        self.maybe_reload_config()
         try:
             msg_type = liqi.MsgType(content[0])
             if msg_type == liqi.MsgType.NOTIFY:
@@ -238,6 +262,8 @@ class SkinUnlock:
         self._remember_request(method, blocks[1]['data'])
         # 伪装为 loginBeat（带 contract），让客户端以为请求成功。
         # 没有 contract（还没收到登录响应）时不伪装，避免发空 contract 心跳。
+        # 注意：这里原样放行真实换肤请求，是历史审计确定过的行为（见
+        # tests/test_skin_unlock_audit_fixes.py），改动需同步评估掉线风险。
         if not self.contract:
             LOGGER.debug('skin unlock: no contract yet, skip faking %s', method)
             return buf, False, False
@@ -463,16 +489,14 @@ class SkinUnlock:
             c = info.characters.add()
             self._fill_character(c, int(cid))
         if hasattr(info, 'skins'):
+            # 皮肤必须全量下发（含 8 位限定/付费皮肤），否则装扮界面看不到、
+            # 也选不了限定款。历史 bug：fast 模式只保留每角色默认皮肤（122 个），
+            # 372 个变体（含全部 8 位限定皮肤，如 40011902）被砍掉，
+            # 直接表现为"限定皮肤用不了"。真正的流量大头是 loading_image
+            # （在 _unlock_bag 里裁剪），皮肤 ID 列表本身只有约 10KB，
+            # 裁它省不了多少流量却牺牲了核心功能，因此不再裁剪。
             info.ClearField('skins')
-            if self.fast_mode:
-                # 快速模式：每角色只保留 1 个默认皮肤（≤122个），
-                # 避免首次进游戏拉 494 套美术资源导致长时间等待。
-                seen = set()
-                for sid in self.characters.values():
-                    if sid not in seen:
-                        seen.add(sid); info.skins.append(int(sid))
-            else:
-                info.skins.extend([int(x) for x in self.max_data.get('skin', [])])
+            info.skins.extend([int(x) for x in self.max_data.get('skin', [])])
         if hasattr(info, 'main_character_id'):
             info.main_character_id = self.character
         for field in ('hidden_characters', 'finished_endings', 'rewarded_endings', 'character_sort'):

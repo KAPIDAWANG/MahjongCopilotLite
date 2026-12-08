@@ -375,11 +375,11 @@ class GameBrowser:
         return False
 
     def prewarm_resources(self, urls: list):
-        """Queue action: 用隐藏 iframe 预取上次记录的雀魂静态资源，焐热浏览器缓存。
+        """Queue action: 预取上次记录的雀魂静态资源，焐热浏览器缓存。
         失败静默，不影响主页面。"""
         if not urls:
             return
-        urls = list(urls)[:80]   # 限量，避免启动拖慢
+        urls = list(urls)[:200]   # 与记录的 URL 上限一致；资源走本地静态缓存，代价低
         self._action_queue.put(lambda: self._action_prewarm_resources(urls))
 
     def _action_prewarm_resources(self, urls: list):
@@ -391,7 +391,15 @@ class GameBrowser:
               try {
                 const urls = %s;
                 urls.forEach(u => {
-                  try { const i = new Image(); i.src = u; } catch (e) {}
+                  try {
+                    // .majset / UnityFS 等二进制资源 new Image() 不会真正缓存，
+                    // 用 fetch(no-cors) 触发 HTTP 缓存；命中由 MITM 的
+                    // static_cache 直接返回，不消耗外网流量。
+                    fetch(u, { mode: 'no-cors', cache: 'force-cache',
+                               credentials: 'omit' }).catch(() => {});
+                  } catch (e) {
+                    try { const i = new Image(); i.src = u; } catch (e2) {}
+                  }
                 });
               } catch (e) {}
             })()""" % __import__('json').dumps(urls, ensure_ascii=False)

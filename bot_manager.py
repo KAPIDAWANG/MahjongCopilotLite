@@ -101,6 +101,8 @@ class BotManager:
         # F7 复盘：最近一次 AI 推荐的打牌（用于统计建议采纳率）
         self._last_ai_recommend:str = None
         self._last_skin_save:float = 0.0   # 皮肤配置上次落盘时间
+        # 静态资源预热去重签名：避免 overlay 未就绪时每轮循环都重复预热同一批 URL
+        self._prewarm_signature:str | None = None
         self.lobby_flow_id:str = None                   # websocket flow Id for lobby
         self.game_flow_id = None                        # websocket flow that corresponds to the game/match
         self.skipped_req_ids:set = set()                # (flow_id, msg_id) whose requests were skipped (e.g. .lq.Route.*)
@@ -530,7 +532,12 @@ class BotManager:
                     if getattr(self.st, 'enable_skin_unlock', False) and getattr(self.st, 'skin_unlock_prewarm', True):
                         try:
                             urls = list(self.mitm_server.ws_data_addon.resource_urls)
-                            if urls:
+                            # 用 URL 签名去重：同一批资源只预热一次；发现新资源
+                            # （比如新皮肤的资源包被记录）时再触发，避免每 40ms
+                            # 一次 "Prewarmed 80 static resources" 风暴。
+                            signature = '|'.join(urls)
+                            if urls and signature != self._prewarm_signature:
+                                self._prewarm_signature = signature
                                 self.browser.prewarm_resources(urls)
                         except Exception as e:
                             LOGGER.debug('prewarm trigger failed: %s', e)

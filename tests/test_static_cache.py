@@ -67,6 +67,8 @@ def test_cache_miss_then_hit(interceptor, monkeypatch):
     fake_resp = FakeResponse(content=b'PNGDATA', ctype='image/png')
     flow2 = FakeFlow(url, fake_resp)
     interceptor.response(flow2)
+    # 落盘已移到后台线程，等队列排空再断言（避免竞态）
+    interceptor._disk_queue.join()
     assert (interceptor.static_cache_dir / key).exists()
     assert interceptor.static_cache_misses == 1
 
