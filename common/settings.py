@@ -68,8 +68,8 @@ class Settings:
         self.enable_warning_engine:bool = self._get_value("enable_warning_engine", True, self.valid_bool)
         # 预警呈现方式: radar(顶部雷达条) / badges(座位徽章) / both / off
         self.warning_display:str = self._get_value("warning_display", "radar", self.valid_warning_display)
-        # ⚠️ 全解锁改包：默认关闭；仅本地视觉、可能导致封号
-        self.enable_skin_unlock:bool = self._get_value("enable_skin_unlock", False, self.valid_bool)
+        # ⚠️ 全解锁改包：默认开启（clone 后开箱即用全皮肤）；仅本地视觉、可能导致封号
+        self.enable_skin_unlock:bool = self._get_value("enable_skin_unlock", True, self.valid_bool)
         self.skin_unlock_fast:bool = self._get_value("skin_unlock_fast", False, self.valid_bool)
         self.skin_unlock_prewarm:bool = self._get_value("skin_unlock_prewarm", True, self.valid_bool)
         self.static_cache_enabled:bool = self._get_value("static_cache_enabled", True, self.valid_bool)

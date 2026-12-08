@@ -34,7 +34,7 @@
     "enable_warning_engine": true,
     "warning_display": "radar",
     "alert_turn": 8,
-    "enable_skin_unlock": false,
+    "enable_skin_unlock": true,
     "skin_unlock_fast": false,
     "skin_unlock_prewarm": true,
     "static_cache_enabled": true,

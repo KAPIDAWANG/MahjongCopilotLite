@@ -106,7 +106,7 @@ class WSDataInterceptor:
         self.recorder = ReplayRecorder()
         self.auto_record:bool = False
 
-        # 全解锁改包（默认关闭，需显式开启；仅本地视觉、可能封号）
+        # 全解锁改包（默认开启；仅本地视觉、可能封号，可在设置关闭）
         self.skin_unlock = None          # SkinUnlock 实例，由 bot_manager 按需注入
         self.skin_unlock_enabled = False
         # liqi 解析器：维护 (flow_id, msg_id) -> (method, res_cls) 映射，改 RES 需要它。

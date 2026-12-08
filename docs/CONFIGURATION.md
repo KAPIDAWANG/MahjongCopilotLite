@@ -120,11 +120,11 @@ grep "4P engine backend" log/<最新>.log
 
 ---
 
-## 7. 全解锁（默认全关）
+## 7. 全解锁（全皮肤默认开启）
 
 | 键 | 默认 | 时机 | 说明 |
 |---|---|---|---|
-| `enable_skin_unlock` | **`false`** | 🔴 | 总开关。⚠️ 仅本地视觉、**可能封号** |
+| `enable_skin_unlock` | **`true`** | 🔴 | 总开关，clone 后开箱即用全皮肤。⚠️ 仅本地视觉、**可能封号**；可在设置里关闭 |
 | `skin_unlock_fast` | `false` | 🔴 | 快速模式：每角色只给 1 个皮肤（494→122）、背包物品 487→5，首次进游戏更快 |
 | `skin_unlock_prewarm` | `true` | 🔴 | 进游戏前预热静态资源 |
 | `static_cache_enabled` | `true` | 🔴 | 静态资源磁盘缓存（首次下载，之后秒开） |
