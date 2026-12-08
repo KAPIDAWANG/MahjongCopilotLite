@@ -146,6 +146,12 @@ class WSDataInterceptor:
             mtype = _liqi.MsgType(content[0])
         except (ValueError, TypeError):
             return
+        # 兼容不同 mitmproxy 版本：WebSocketMessage 在部分版本没有 flow_id 属性，
+        # 而 websocket_message() 收到的是 HTTPFlow，其 .id 才是这条 WS 流的稳定标识。
+        # 之前直接读 msg.flow_id 会抛 AttributeError，导致所有改包被 except 吞掉 → 皮肤永远不生效。
+        flow_id = getattr(msg, 'flow_id', None)
+        if flow_id is None:
+            flow_id = getattr(flow, 'id', None)
         try:
             # REQ：记录 msg_id -> (method, res_cls) 供后续 RES 使用；并交给解锁器改包
             if mtype == _liqi.MsgType.REQ and msg.from_client:
@@ -158,11 +164,11 @@ class WSDataInterceptor:
                         from liqi_proto import liqi_pb2 as _pb
                         res_cls = getattr(_pb, domain['responseType'])
                         msg_id = struct.unpack('<H', content[1:3])[0]
-                        self._liqi_proto.res_type[(msg.flow_id, msg_id)] = (method, res_cls)
+                        self._liqi_proto.res_type[(flow_id, msg_id)] = (method, res_cls)
                     except Exception:
                         pass
             new_content, modified, drop = self.skin_unlock.modify(
-                content, msg.from_client, self._liqi_proto.res_type, flow_id=msg.flow_id)
+                content, msg.from_client, self._liqi_proto.res_type, flow_id=flow_id)
             if drop:
                 msg.drop()
             elif modified:
