@@ -8,6 +8,7 @@ __pycache__/
 # 用户设置与隐私
 settings.json
 skin_unlock_config.json
+skin_unlock_migrated.flag
 
 # 运行时数据
 log/

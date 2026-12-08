@@ -40,11 +40,30 @@ def test_ensure_settings_creates_from_template(tmp_path, monkeypatch):
     settings = tmp_path / 'settings.json'
     monkeypatch.setattr(B, 'TEMPLATE', template)
     monkeypatch.setattr(B, 'SETTINGS', settings)
+    monkeypatch.setattr(B, 'MIGRATION_FILE', tmp_path / 'skin_unlock_migrated.flag')
     B.ensure_settings()
     assert json.loads(settings.read_text(encoding='utf-8'))['enable_skin_unlock'] is True
-    settings.write_text('{"custom": 1}', encoding='utf-8')
+
+
+def test_ensure_settings_migrates_stale_skin_default(tmp_path, monkeypatch):
+    """老 settings.json 里 enable_skin_unlock=false 应被一次性升级为 true。"""
+    template = tmp_path / 'settings.template.json'
+    template.write_text(json.dumps({'enable_skin_unlock': True}), encoding='utf-8')
+    settings = tmp_path / 'settings.json'
+    settings.write_text(json.dumps({'enable_skin_unlock': False, 'custom': 1}), encoding='utf-8')
+    flag = tmp_path / 'skin_unlock_migrated.flag'
+    monkeypatch.setattr(B, 'TEMPLATE', template)
+    monkeypatch.setattr(B, 'SETTINGS', settings)
+    monkeypatch.setattr(B, 'MIGRATION_FILE', flag)
     B.ensure_settings()
-    assert json.loads(settings.read_text(encoding='utf-8')) == {'custom': 1}
+    cfg = json.loads(settings.read_text(encoding='utf-8'))
+    assert cfg['enable_skin_unlock'] is True
+    assert cfg['custom'] == 1
+    assert flag.exists()
+    # 用户之后手动关掉，标记仍在 → 不再被强制打开
+    settings.write_text(json.dumps({'enable_skin_unlock': False, 'custom': 1}), encoding='utf-8')
+    B.ensure_settings()
+    assert json.loads(settings.read_text(encoding='utf-8'))['enable_skin_unlock'] is False
 
 
 def test_deps_missing_detects(monkeypatch):

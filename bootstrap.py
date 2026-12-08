@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -216,15 +217,57 @@ def ensure_deps(venv_py: Path) -> None:
     info("依赖安装完成")
 
 
+# 一次性迁移标记文件：老版本 settings.json 里 enable_skin_unlock 默认是 false，
+# 直接沿用会让老用户/旧 clone 看不到全皮肤。首次自举时按新模板把总开关升级为
+# 开启，并写独立标记文件；之后完全尊重用户自己在设置界面做的选择。
+# 用独立文件（而非 settings.json 内的键）是因为 GUI 的 save_json() 会重写 settings.json，
+# 只保留 Settings 实例的属性，会丢掉任何未知键 —— 标记必须独立于它。
+MIGRATION_FILE = ROOT / "skin_unlock_migrated.flag"
+
+
+def _load_json(path: Path) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 def ensure_settings() -> None:
-    if SETTINGS.exists():
-        info("settings.json 已存在，不覆盖")
+    if not SETTINGS.exists():
+        if not TEMPLATE.exists():
+            warn("找不到 settings.template.json，跳过（程序会按默认值运行）")
+            return
+        shutil.copy2(TEMPLATE, SETTINGS)
+        info("已从模板生成 settings.json")
+        return
+
+    # 已存在：做一次性默认迁移（不覆盖用户的其它自定义项）
+    if MIGRATION_FILE.exists():
+        info("settings.json 已存在，全皮肤迁移已完成，不覆盖用户选择")
         return
     if not TEMPLATE.exists():
-        warn("找不到 settings.template.json，跳过（程序会按默认值运行）")
+        info("settings.json 已存在，无模板可比对，跳过迁移")
         return
-    shutil.copy2(TEMPLATE, SETTINGS)
-    info("已从模板生成 settings.json")
+    template = _load_json(TEMPLATE)
+    cfg = _load_json(SETTINGS)
+    changed = False
+    # 仅迁移"总开关"：新模板为 true 时，把旧值升级为 true（老用户之前是 false）
+    if template.get("enable_skin_unlock") is True and cfg.get("enable_skin_unlock") is not True:
+        cfg["enable_skin_unlock"] = True
+        changed = True
+        try:
+            with open(SETTINGS, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            warn(f"settings.json 迁移写入失败（不影响启动）: {e}")
+    try:
+        MIGRATION_FILE.write_text("skin unlock default v2\n", encoding="utf-8")
+    except Exception:
+        pass
+    info("settings.json 已升级全皮肤默认开启（一次性迁移）" if changed
+         else "settings.json 已存在，写入迁移标记，不覆盖用户选择")
 
 
 def ensure_models(venv_py: Path) -> None:
